@@ -15,11 +15,11 @@ Example:
         --champions \\
             Walker-v0=results/champion_walker_body.json \\
             UpStepper-v0=results/champion_upstepper_body.json \\
-            CaveCrawler-v0=results/champion_cavecrawler_body.json \\
+            ObstacleTraverser-v0=results/champion_obstacle_body.json \\
         --reuse-reval \\
             Walker-v0=runs/evo_walker_ppo_best_s31/reval \\
             UpStepper-v0=runs/evo_upstepper_ppo_best_s31/reval \\
-            CaveCrawler-v0=runs/evo_cavecrawler_ppo_best_s31/reval \\
+            ObstacleTraverser-v0=runs/evo_obstacle_ppo_best_s31/reval \\
         --include-ref walker \\
         --ppo-config configs/ppo_best.json \\
         --steps 500000 --seeds 31 32 33 --n-envs 8 \\
