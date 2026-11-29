@@ -1038,6 +1038,25 @@ def run_reevaluation(
 
     summary_df = pd.DataFrame(summary_rows)
     summary_df.to_csv(reval_dir / "reval_summary.csv", index=False)
+
+    evolved_df = (
+        summary_df[summary_df["group"] == "evolved"]
+        if (not summary_df.empty and "group" in summary_df.columns)
+        else pd.DataFrame()
+    )
+    if len(evolved_df):
+        best_label = str(
+            evolved_df.sort_values("fitness_mean", ascending=False).iloc[0]["label"]
+        )
+        best_cand = next(c for c in candidates if c["label"] == best_label)
+        (reval_dir / "validated_champion_body.json").write_text(
+            json.dumps(best_cand["body"], indent=2)
+        )
+        print(
+            f"Validated multi-seed champion: {best_label} -> "
+            f"{reval_dir / 'validated_champion_body.json'}"
+        )
+
     print("\n=== Multi-Seed Re-Evaluation Summary (Pure Speed + Energy + Fitness) ===")
     print(summary_df.to_string(index=False))
     return summary_df
