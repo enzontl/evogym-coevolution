@@ -24,6 +24,8 @@ import torch.optim as optim
 
 
 class ActorCriticNetwork(nn.Module):
+    log_std_max = None  # ADDED: set by train_agent(log_std_max=...); None = no cap (default, unchanged behaviour)
+
     def __init__(self, state_size, action_size, hidden_size=128, separate_critic=False, log_std_init=0.0):
         super().__init__()
         self.shared = nn.Sequential(
@@ -70,7 +72,10 @@ class ActorCriticNetwork(nn.Module):
         features = self.shared(x)
         mean = self.actor(features)
         state_value = self.critic(features if self.critic_shared is None else self.critic_shared(x))  # CHANGED (4c)
-        return mean, self.log_std.expand_as(mean), state_value  # CHANGED: (μ, log σ, V) instead of (probs, V)
+        # ADDED: optional cap on log σ. Actions are clipped to [-1, 1], so a larger σ only adds noise and makes the
+        # trained behaviour drift away from the mean action used at test time (seen with entropy + curiosity).
+        log_std = self.log_std if self.log_std_max is None else self.log_std.clamp(max=self.log_std_max)
+        return mean, log_std.expand_as(mean), state_value  # CHANGED: (μ, log σ, V) instead of (probs, V)
 
 
 class PPOAgent:
@@ -160,12 +165,15 @@ class PPOAgent:
 
         return returns, advantages
 
-    def update(self, next_value):
-        """Perform one PPO update step."""
+    def update(self, next_value, extra_advantages=None):
+        """Perform one PPO update step. ADDED: extra_advantages (T, n_envs), e.g. the curiosity advantages of
+        RND's own value head, added to the task advantages (the critic still learns task returns only)."""
         if len(self.states) == 0:
             return {"actor_loss": 0.0, "critic_loss": 0.0}
 
         returns, advantages = self.compute_gae(next_value)
+        if extra_advantages is not None:
+            advantages = advantages + extra_advantages
 
         def flat(x):
             """ADDED: (T, n_envs, ...) -> (T * n_envs, ...); after this, the update is the TD6 one."""
@@ -250,6 +258,71 @@ class RunningMeanStd:
         self.count = total
 
 
+class RND:
+    """ADDED: curiosity bonus, Random Network Distillation (Burda et al. 2018). A predictor learns to copy a frozen
+    random network; its error stays high on states the agent rarely reaches, whatever the task or terrain.
+    Default: episodic bonus mixed into the task reward (simple version). With nonepisodic=True (paper version):
+    curiosity has its own value head and its returns run across episode ends."""
+
+    def __init__(self, state_size, lr=1e-4, out_size=64):
+        def mlp(out=out_size):
+            return nn.Sequential(nn.Linear(state_size, 128), nn.ReLU(), nn.Linear(128, 128), nn.ReLU(),
+                                 nn.Linear(128, out))
+        self.target, self.predictor = mlp(), mlp()
+        self.target.requires_grad_(False)
+        self.optimizer = optim.Adam(self.predictor.parameters(), lr=lr)
+        self.obs_rms, self.err_rms = RunningMeanStd(shape=(state_size,)), RunningMeanStd()
+        self.value = mlp(1)  # curiosity value head (paper version only)
+        self.value_optimizer = optim.Adam(self.value.parameters(), lr=3e-4)
+
+    def advantages(self, rewards, states, last_state, gamma=0.99, lam=0.95, epochs=4, batch_size=256):
+        """Paper version: GAE of the curiosity rewards (T, n_envs) with NO episode cut, then fit the value head
+        on those returns. Returns the curiosity advantages (T, n_envs)."""
+        x = self._norm(states.reshape(-1, states.shape[-1]))
+        with torch.no_grad():
+            v = self.value(x).squeeze(-1).numpy().reshape(rewards.shape)
+            v_last = self.value(self._norm(last_state)).squeeze(-1).numpy()
+        adv, gae = np.zeros_like(rewards), np.zeros(rewards.shape[1])
+        for t in reversed(range(len(rewards))):
+            v_next = v[t + 1] if t + 1 < len(rewards) else v_last
+            gae = rewards[t] + gamma * v_next - v[t] + gamma * lam * gae
+            adv[t] = gae
+        target = torch.as_tensor((adv + v).reshape(-1), dtype=torch.float32)
+        for _ in range(epochs):
+            for idx in torch.randperm(len(x)).split(batch_size):
+                loss = F.mse_loss(self.value(x[idx]).squeeze(-1), target[idx])
+                self.value_optimizer.zero_grad()
+                loss.backward()
+                self.value_optimizer.step()
+        return adv
+
+    def _norm(self, states):
+        z = (states - self.obs_rms.mean) / np.sqrt(self.obs_rms.var + 1e-8)
+        return torch.as_tensor(np.clip(z, -5.0, 5.0), dtype=torch.float32)
+
+    def bonus(self, states, center=True):
+        """Novelty of each state divided by its running std. center=True also removes the mean, so ending an
+        episode early is not penalised (episodic version); the non-episodic version does not need it."""
+        self.obs_rms.update(states)
+        with torch.no_grad():
+            x = self._norm(states)
+            err = ((self.predictor(x) - self.target(x)) ** 2).mean(1).numpy()
+        self.err_rms.update(err)
+        return (err - (self.err_rms.mean if center else 0.0)) / np.sqrt(self.err_rms.var + 1e-8)
+
+    def train(self, states, batch_size=256):
+        """One pass of the predictor over a rollout; returns the mean prediction error."""
+        x = self._norm(states.reshape(-1, states.shape[-1]))
+        losses = []
+        for idx in torch.randperm(len(x)).split(batch_size):
+            loss = ((self.predictor(x[idx]) - self.target(x[idx])) ** 2).mean()
+            self.optimizer.zero_grad()
+            loss.backward()
+            self.optimizer.step()
+            losses.append(loss.item())
+        return float(np.mean(losses))
+
+
 # Hand-designed EvoGym bodies. Voxels: 0 empty, 1 rigid, 2 soft, 3 horizontal actuator, 4 vertical actuator.
 ROBOTS = {
     "walker": [[1, 1, 1, 1, 1],
@@ -271,12 +344,41 @@ def make_env(env_id, env_kwargs=None, render_mode=None):
     """ADDED: one env. EvoGym envs (env_kwargs with a 'body') are registered by importing evogym.envs,
     which must happen inside each worker process too (otherwise 'Walker-v0 not found')."""
     env_kwargs = dict(env_kwargs or {})
+    climb_bonus = env_kwargs.pop("climb_bonus", 0.0)
     if "body" in env_kwargs:
         import evogym.envs  # noqa: F401  registers the EvoGym tasks
         from evogym import get_full_connectivity
         env_kwargs["body"] = np.asarray(env_kwargs["body"])
         env_kwargs.setdefault("connections", get_full_connectivity(env_kwargs["body"]))
-    return gym.make(env_id, render_mode=render_mode, **env_kwargs)
+    env = gym.make(env_id, render_mode=render_mode, **env_kwargs)
+    return ClimbBonus(env, climb_bonus) if climb_bonus else env
+
+
+class ClimbBonus(gym.Wrapper):
+    """ADDED (training only): + coef × Δh of the robot's centre of mass at each step (potential-based shaping:
+    going up pays, going down costs, bouncing in place nets zero). EvoGym stairs reward only Δx, so lifting
+    onto a step earns nothing until the robot is past it."""
+
+    def __init__(self, env, coef):
+        super().__init__(env)
+        self.coef = coef
+
+    def _height(self):
+        sim = self.env.unwrapped
+        return float(np.mean(sim.object_pos_at_time(sim.get_time(), "robot")[1]))
+
+    def reset(self, **kwargs):
+        out = self.env.reset(**kwargs)
+        self.h = self._height()
+        return out
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        h = self._height()
+        info["task_reward"] = reward
+        reward += self.coef * (h - self.h)
+        self.h = h
+        return obs, reward, terminated, truncated, info
 
 
 def make_vec_env(env_id, n_envs, vectorization="async", env_kwargs=None):
@@ -293,7 +395,8 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                 lr=3e-4, gamma=0.99, gae_lambda=0.95, entropy_beta=0.0,
                 clip_epsilon=0.2, ppo_epochs=10, batch_size=64, seed=31,
                 norm_reward=False, norm_obs=False, separate_critic=False, log_std_init=0.0, n_envs=8, vectorization="async", verbose=True,
-                out_dir=None, save_every=25, env_kwargs=None):
+                out_dir=None, save_every=25, env_kwargs=None, rnd_coef=0.0, rnd_nonepisodic=False,
+                anneal_explore=False, log_std_max=None):
     """Train a PPO agent on n_envs parallel copies of the env.
 
     CHANGED vs TD6: the loop counts env steps (total_steps) instead of episodes, because the
@@ -319,12 +422,14 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                      gae_lambda=gae_lambda, entropy_beta=entropy_beta, clip_epsilon=clip_epsilon,
                      ppo_epochs=ppo_epochs, batch_size=batch_size, separate_critic=separate_critic,
                      log_std_init=log_std_init)
+    agent.network.log_std_max = log_std_max
 
     rewards_history, actor_loss_history, critic_loss_history = [], [], []
     std_history = []  # ADDED: policy σ after each update (exploration should shrink)
 
     reward_rms = RunningMeanStd() if norm_reward else None  # ADDED: std of the discounted return (shared)
     obs_rms = RunningMeanStd(shape=(state_size,)) if norm_obs else None  # ADDED (4b): observation statistics
+    rnd = RND(state_size) if rnd_coef else None                          # ADDED: curiosity bonus
     disc_return = np.zeros(n_envs)                          # one discounted return per env
     ep_reward = np.zeros(n_envs)                            # raw episode return per env
     ep_length = np.zeros(n_envs, dtype=int)                 # ADDED: steps per episode (< limit = goal reached on EvoGym)
@@ -336,6 +441,10 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
     update_log, t0 = [], time.perf_counter()  # ADDED: one row per PPO update (saved as log.csv)
 
     while steps < total_steps:
+        # ADDED: anneal_explore -> full exploration for the first half, then entropy and curiosity fall linearly to 0
+        scale = float(np.clip(2.0 - 2.0 * steps / total_steps, 0.0, 1.0)) if anneal_explore else 1.0
+        agent.entropy_beta, rnd_now = entropy_beta * scale, rnd_coef * scale
+        int_rewards = []
         for _ in range(rollout_steps):
             action, value, log_prob = agent.choose_action(state)
             next_state, reward, terminated, truncated, info = envs.step(to_env_action(action, action_space))  # CHANGED
@@ -348,6 +457,15 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                 reward_rms.update(disc_return)
                 stored_reward = reward / np.sqrt(reward_rms.var + 1e-8)
                 disc_return[done] = 0.0
+
+            if rnd is not None:  # ADDED: novelty of the state reached (its real last obs if the episode ended)
+                reached = next_state.copy()
+                if done.any():
+                    reached[done] = np.stack(info["final_obs"][done])
+                if rnd_nonepisodic:
+                    int_rewards.append(rnd.bonus(reached, center=False))
+                else:
+                    stored_reward = stored_reward + rnd_now * rnd.bonus(reached)
 
             # Bootstrap a time limit from the episode's real last observation (info["final_obs"]),
             # not from next_state, which is already the first observation of the next episode.
@@ -367,18 +485,23 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
             steps += n_envs
 
         rollout_states = np.asarray(agent.states)      # (T, n_envs, state_size), before update() clears the buffers
-        losses = agent.update(agent.get_value(state))  # GAE masks envs whose episode just ended
+        extra_adv = (rnd_now * rnd.advantages(np.asarray(int_rewards), rollout_states, state)
+                     if rnd is not None and rnd_nonepisodic else None)
+        losses = agent.update(agent.get_value(state), extra_adv)  # GAE masks envs whose episode just ended
         if obs_rms is not None:
             # ADDED (4b): new stats only after the update, so a rollout and its update see the same normalisation
             obs_rms.update(rollout_states)
             agent.network.set_obs_stats(obs_rms)
+        rnd_loss = rnd.train(rollout_states) if rnd is not None else np.nan
         actor_loss_history.append(losses["actor_loss"])
         critic_loss_history.append(losses["critic_loss"])
-        std_history.append(agent.network.log_std.exp().mean().item())
+        log_std = agent.network.log_std if log_std_max is None else agent.network.log_std.clamp(max=log_std_max)
+        std_history.append(log_std.exp().mean().item())  # effective σ (after the optional cap)
         update_log.append({"steps": steps, "episodes": len(rewards_history),
                            "avg100": float(np.mean(rewards_history[-100:])) if rewards_history else np.nan,
                            "actor_loss": losses["actor_loss"], "critic_loss": losses["critic_loss"],
-                           "sigma": std_history[-1], "time_s": round(time.perf_counter() - t0, 1)})
+                           "sigma": std_history[-1], "rnd_loss": rnd_loss,
+                           "time_s": round(time.perf_counter() - t0, 1)})
         if out_dir and len(update_log) % save_every == 0:
             save_run(out_dir, agent, update_log, rewards_history, length_history)  # checkpoint: a crash keeps the progress
 
@@ -455,6 +578,15 @@ def parse_args():
     p.add_argument("--norm-obs", action="store_true", help="optimisation: observation normalisation (inside the network)")
     p.add_argument("--separate-critic", action="store_true", help="optimisation: actor and critic without a shared trunk")
     p.add_argument("--log-std-init", type=float, default=0.0, help="optimisation: initial log σ (0 -> σ=1, -0.69 -> σ=0.5)")
+    p.add_argument("--log-std-max", type=float, default=None, help="cap on log σ (0 -> σ <= 1); default: no cap")
+    p.add_argument("--climb-bonus", type=float, default=0.0,
+                   help="training only: + coef × height change of the robot at each step (EvoGym stairs reward only Δx)")
+    p.add_argument("--rnd-coef", type=float, default=0.0,
+                   help="curiosity: + coef × RND novelty (standardised) of each state reached; 0 = off")
+    p.add_argument("--rnd-nonepisodic", action="store_true",
+                   help="paper version of RND: own value head, curiosity returns not cut at episode ends")
+    p.add_argument("--anneal-explore", action="store_true",
+                   help="entropy and curiosity fall linearly to 0 over the second half of training")
     p.add_argument("--out", required=True, help="output folder, e.g. runs/pendulum_norm_s31")
     return p.parse_args()
 
@@ -464,6 +596,8 @@ if __name__ == "__main__":
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     env_kwargs = {"body": load_body(args.robot)} if args.robot else None
+    if args.climb_bonus:
+        env_kwargs = {**(env_kwargs or {}), "climb_bonus": args.climb_bonus}
     config = {**vars(args), "body": env_kwargs["body"].tolist() if env_kwargs else None}
     (out / "config.json").write_text(json.dumps(config, indent=2))
     torch.set_num_threads(1)  # tiny network; leave the cores to the env processes
@@ -473,5 +607,6 @@ if __name__ == "__main__":
         gamma=args.gamma, gae_lambda=args.gae_lambda, entropy_beta=args.entropy_beta,
         clip_epsilon=args.clip_epsilon, ppo_epochs=args.ppo_epochs, batch_size=args.batch_size,
         seed=args.seed, norm_reward=args.norm_reward, norm_obs=args.norm_obs, separate_critic=args.separate_critic, log_std_init=args.log_std_init, n_envs=args.n_envs,
-        vectorization=args.vectorization, out_dir=out, env_kwargs=env_kwargs)
+        vectorization=args.vectorization, out_dir=out, env_kwargs=env_kwargs, rnd_coef=args.rnd_coef,
+        rnd_nonepisodic=args.rnd_nonepisodic, anneal_explore=args.anneal_explore, log_std_max=args.log_std_max)
     print(f"Final avg (last 100 episodes): {np.mean(rewards[-100:]):.2f} | saved to {out}/")
