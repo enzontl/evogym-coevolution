@@ -83,7 +83,20 @@ uv run --python .venv/bin/python evolve.py \
   --seed 31 --out runs/evo_obstacle_ppo_best_s31
 ```
 
-*(Any other EvoGym locomotion task such as `Walker-v0`, `DownStepper-v0`, or `CaveCrawler-v0` works with the same command by changing `--env` and `--out`. Once finished, copy `runs/evo_<terrain>_ppo_best_s31/reval/validated_champion_body.json` to `results/champion_<terrain>_body.json`.)*
+**Low-ceiling cave (`CaveCrawler-v0`):**
+
+```bash
+PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore::UserWarning caffeinate -i \
+uv run --python .venv/bin/python evolve.py \
+  --env CaveCrawler-v0 --ppo-config configs/ppo_best.json \
+  --pop-size 8 --generations 10 --elites 2 --survivors 3 \
+  --mutation-rate 0.12 --mutation-rate-end 0.06 --steps 500000 --n-envs 8 \
+  --w-speed 5.0 --w-energy 0.5 --w-jerk 0.25 --save-gen-gifs \
+  --reval-top-k 3 --reval-seeds 31 32 33 --reval-ref walker \
+  --seed 31 --out runs/evo_cavecrawler_ppo_best_s31
+```
+
+*(Any other EvoGym locomotion task such as `Walker-v0` or `DownStepper-v0` works with the same command by changing `--env` and `--out`. Once finished, copy `runs/evo_<terrain>_ppo_best_s31/reval/validated_champion_body.json` to `results/champion_<terrain>_body.json`.)*
 
 ### 2. Run the cross-terrain specialisation matrix
 
@@ -94,12 +107,12 @@ PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore::UserWarning caffeinate -i \
 uv run --python .venv/bin/python specialisation.py \
   --champions \
     Walker-v0=results/champion_walker_body.json \
-    UpStepper-v0=results/champion_upstepper_body.json \
     ObstacleTraverser-v0=results/champion_obstacle_body.json \
+    CaveCrawler-v0=results/champion_cavecrawler_body.json \
   --reuse-reval \
     Walker-v0=runs/evo_walker_ppo_best_s31/reval \
-    UpStepper-v0=runs/evo_upstepper_ppo_best_s31/reval \
     ObstacleTraverser-v0=runs/evo_obstacle_ppo_best_s31/reval \
+    CaveCrawler-v0=runs/evo_cavecrawler_ppo_best_s31/reval \
   --include-ref walker --ppo-config configs/ppo_best.json \
   --steps 500000 --seeds 31 32 33 --n-envs 8 \
   --out runs/specialisation_matrix \
