@@ -43,12 +43,12 @@ The hand-designed robot is only used to tune PPO on a fixed problem and as a hum
 
 ```mermaid
 flowchart LR
-    A["Gen 0 Random Blobs (5x5)"] --> B["Inner Loop PPO (configs/ppo_best.json)"]
-    B --> C["Organic Fitness (Speed + Energy / CoT)"]
-    C --> D["Top-3 Selection & Annealing Mutation"]
-    D --> B
-    C --> E["3-Seed Validation (validated_champion_body.json)"]
-    E --> F["Specialisation Matrix (specialisation.py)"]
+    A["Gen 0 Primitives (3-5 vox) or 5x5 Blobs"] --> B1["1-Stage GA (evolve.py): PPO Inner Loop"]
+    A --> B2["2-Stage Complexification (evolve_complex.py): Sensory-Motor CPG + MAP-Elites + Novelty"]
+    B2 --> C2["Stage 2 Brain Transfer: PPO + Paper RND (configs/ppo_rnd_paper.json)"]
+    B1 --> D["3-Seed Validation (validated_champion_body.json)"]
+    C2 --> D
+    D --> F["Specialisation Matrix (specialisation.py)"]
 ```
 
 ## Running Terrains & Specialisation Matrix (Steps 5–6)
@@ -98,6 +98,21 @@ uv run --python .venv/bin/python evolve.py \
 
 *(Any other EvoGym locomotion task such as `Walker-v0` or `DownStepper-v0` works with the same command by changing `--env` and `--out`. Once finished, copy `runs/evo_<terrain>_ppo_best_s31/reval/validated_champion_body.json` to `results/champion_<terrain>_body.json`.)*
 
+### 1b. Two-Stage Bio-Inspired Complexifying Evolution → PPO (`evolve_complex.py`)
+
+For harder terrains (`UpStepper-v0`, `CaveCrawler-v0`, `ObstacleTraverser-v0`), `evolve_complex.py` decouples **fast morphological complexification** (Stage 1: 2,500–3,600 creatures growing from 3–5 voxels to 5×5 via grow/specialize/prune/mirror/crossover + sensory-motor 2-harmonic CPG + 20-niche MAP-Elites + k-NN behavioral novelty) from **closed-loop Deep RL brain transfer** (Stage 2: Enzo's `ppo.py` unchanged across multiple seeds on the Top-K diverse evolved morphologies + Gen-0 primitive + `walker`, exporting `stage2_ppo/validated_champion_body.json`).
+
+> **Important RND note (`configs/ppo_rnd_paper.json`):** In PyTorch, `log_std.clamp(max=0.0)` has **zero gradient when `log_std_init == log_std_max == 0.0`**, which freezes `σ = 1.0` for the entire run. `configs/ppo_rnd_paper.json` fixes this without touching `ppo.py` (`log_std_init = -0.5 < log_std_max = 0.0`, Burda et al. 2018 Table 4 `entropy_beta = 0.001`, `rnd_nonepisodic = true`, `anneal_explore = true`), lifting `walker` on `UpStepper-v0` from `1.66` to `3.41` (`max_ep = 4.66`) in 500k steps.
+
+```bash
+PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore::UserWarning caffeinate -i \
+uv run --python .venv/bin/python evolve_complex.py \
+  --env UpStepper-v0 --pop-size 60 --generations 60 --elites 6 --workers 8 \
+  --save-cpg-gif --ppo-top-k 3 --ppo-config configs/ppo_rnd_paper.json \
+  --ppo-steps 500000 --ppo-seeds 31 32 33 --ppo-ref walker \
+  --seed 31 --out runs/complex_upstepper_s31
+```
+
 ### 2. Run the cross-terrain specialisation matrix
 
 Each terrain's validated champion (plus the hand-designed `walker`) is trained from scratch with `configs/ppo_best.json` on every terrain across 3 seeds. Passing `--reuse-reval` automatically reuses the already-trained diagonal and `walker` runs:
@@ -123,9 +138,11 @@ uv run --python .venv/bin/python specialisation.py \
 
 | Path | Purpose |
 |---|---|
-| `ppo.py` | Continuous-action PPO controller (`TD6` + `--norm-obs`) |
+| `ppo.py` | Continuous-action PPO controller (`TD6` + `--norm-obs` + RND) |
 | `configs/ppo_best.json` | Best PPO configuration from Step 4 |
+| `configs/ppo_rnd_paper.json` | Paper-faithful RND config (Burda et al. 2018, fixes `log_std_init < log_std_max`) |
 | `evolve.py` | Mutation-only 5×5 genetic algorithm + 3-seed validation |
+| `evolve_complex.py` | Two-stage bio-inspired complexifying CPG + MAP-Elites → PPO transfer |
 | `specialisation.py` | Cross-terrain specialisation matrix runner |
 | `analysis.py` | Shared metrics & plotting helpers for PPO experiments |
 | `results/` | Saved benchmark CSVs and validated champion body JSONs |
