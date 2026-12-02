@@ -1,0 +1,64 @@
+{
+  "total_steps": 500000,
+  "update_freq": 2048,
+  "lr": 0.0003,
+  "gamma": 0.995,
+  "gae_lambda": 0.95,
+  "entropy_beta": 0.001,
+  "clip_epsilon": 0.2,
+  "ppo_epochs": 10,
+  "batch_size": 64,
+  "norm_reward": false,
+  "n_envs": 8,
+  "vectorization": "async",
+  "verbose": false,
+  "norm_obs": true,
+  "separate_critic": false,
+  "log_std_init": -0.5,
+  "rnd_coef": 0.01,
+  "rnd_nonepisodic": true,
+  "anneal_explore": true,
+  "log_std_max": 0.0,
+  "env_id": "UpStepper-v0",
+  "seed": 32,
+  "body_label": "champ_Walker-v0",
+  "terrain": "UpStepper-v0",
+  "body_hash": "5x5:1414302033333330001300002",
+  "body": [
+    [
+      1,
+      4,
+      1,
+      4,
+      3
+    ],
+    [
+      0,
+      2,
+      0,
+      3,
+      3
+    ],
+    [
+      3,
+      3,
+      3,
+      3,
+      3
+    ],
+    [
+      0,
+      0,
+      0,
+      1,
+      3
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      2
+    ]
+  ]
+}

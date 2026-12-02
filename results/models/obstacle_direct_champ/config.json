@@ -1,0 +1,60 @@
+{
+  "total_steps": 500000,
+  "update_freq": 2048,
+  "env_id": "ObstacleTraverser-v0",
+  "lr": 0.0003,
+  "gamma": 0.99,
+  "gae_lambda": 0.95,
+  "entropy_beta": 0.0,
+  "clip_epsilon": 0.2,
+  "ppo_epochs": 10,
+  "batch_size": 64,
+  "norm_reward": false,
+  "n_envs": 8,
+  "vectorization": "async",
+  "verbose": false,
+  "norm_obs": true,
+  "separate_critic": false,
+  "log_std_init": 0.0,
+  "seed": 31,
+  "label": "top2_gen03_ind04",
+  "group": "evolved",
+  "body_hash": "5x4:03102143440104001200",
+  "body": [
+    [
+      0,
+      3,
+      1,
+      0,
+      0
+    ],
+    [
+      2,
+      1,
+      4,
+      3,
+      0
+    ],
+    [
+      4,
+      4,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      4,
+      0,
+      0,
+      0
+    ],
+    [
+      1,
+      2,
+      0,
+      0,
+      0
+    ]
+  ]
+}
