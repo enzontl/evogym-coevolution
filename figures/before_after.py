@@ -39,12 +39,13 @@ def main():
     ap.add_argument("--old", type=Path, default=Path("runs/evo_upstepper_ppo_best_s31"))
     ap.add_argument("--new", type=Path, default=Path("runs/evo_upstepper_rnd_s31"))
     ap.add_argument("--out", type=Path, default=Path("figures/07_before_after_stairs.png"))
+    ap.add_argument("--deck", action="store_true", help="slide version: smaller canvas (fonts read larger), no title block")
     args = ap.parse_args()
     old, new = load(args.old), load(args.new)
 
     plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": INK, "axes.labelcolor": TEXT,
                          "xtick.color": TEXT, "ytick.color": TEXT, "axes.edgecolor": GRID})
-    fig, (a, b) = plt.subplots(1, 2, figsize=(16, 6.2), dpi=150, sharey=True,
+    fig, (a, b) = plt.subplots(1, 2, figsize=(11, 5) if args.deck else (16, 6.2), dpi=150, sharey=True,
                                gridspec_kw={"width_ratios": [1.7, 1], "wspace": 0.08})
     fig.patch.set_facecolor(BG)
     for ax in (a, b):
@@ -86,10 +87,11 @@ def main():
     b.set_title("Validated · 3 fresh trainings per body", loc="left", color=INK, fontsize=13, pad=10)
 
     budget = f"same PPO budget: {old['x'][-1]:.0f}M vs {new['x'][-1]:.0f}M training steps"
-    fig.suptitle("A better brain unlocks the evolution  ·  UpStepper-v0", x=0.125, ha="left", y=1.02,
-                 fontsize=16, weight="bold", color=INK)
-    fig.text(0.125, 0.955, f"old recipe = PPO baseline  ·  new = + curiosity (RND), γ 0.995, σ fixed at 1  ·  {budget}  ·  "
-             "bars = mean ± std over seeds 31-33", color=TEXT, fontsize=11)
+    if not args.deck:
+        fig.suptitle("A better brain unlocks the evolution  ·  UpStepper-v0", x=0.125, ha="left", y=1.02,
+                     fontsize=16, weight="bold", color=INK)
+        fig.text(0.125, 0.955, f"old recipe = PPO baseline  ·  new = + curiosity (RND), γ 0.995, σ fixed at 1  ·  {budget}  ·  "
+                 "bars = mean ± std over seeds 31-33", color=TEXT, fontsize=11)
     buf = io.BytesIO()
     plt.savefig(buf, facecolor=BG, bbox_inches="tight", pad_inches=0.2)
     bloom(Image.open(buf).convert("RGB")).save(args.out)

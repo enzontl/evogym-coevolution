@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Growing robots · template</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #04050A;      /* same black as the neon figures */
+    --case: #0B0E1C;    /* display-case surface */
+    --ink: #E6E8EB;
+    --muted: #8B93A7;
+    --dim: #4A5168;     /* rejected results, axes */
+    --body: #FF6A00;    /* the body loop: evolution, morphology, muscles */
+    --brain: #00E5FF;   /* the brain loop: PPO, learning, curiosity */
+    --rule: rgba(139, 147, 167, .28);
+    --serif: "Instrument Serif", Georgia, serif;
+    --sans: "Instrument Sans", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); }
+  body { color: var(--ink); font-family: var(--sans); }
+  body.deck { overflow: hidden; }
+
+  /* 1920×1080 stage scaled to the window; ?print stacks the slides for rendering */
+  #stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .slide { position: absolute; inset: 0; padding: 72px 96px; background: var(--bg); overflow: hidden; }
+  .deck .slide { opacity: 0; pointer-events: none; transition: opacity .35s ease; }
+  .deck .slide.active { opacity: 1; pointer-events: auto; }
+  .print #stage { position: static; transform: none; }
+  .print .slide { position: relative; width: 1920px; height: 1080px; }
+  .notes { display: none; }
+  /* light film grain */
+  .slide::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .07; mix-blend-mode: screen;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  /* signature: BODY / BRAIN rings + inventory number */
+  .rings { position: absolute; top: 60px; right: 96px; display: flex; gap: 32px; font: 500 17px var(--mono); letter-spacing: .14em; color: var(--muted); z-index: 3; }
+  .ring { display: flex; align-items: center; gap: 10px; }
+  .ring i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--rule); }
+  .ring.on.body { color: var(--body); } .ring.on.body i { background: var(--body); border-color: var(--body); }
+  .ring.on.brain { color: var(--brain); } .ring.on.brain i { background: var(--brain); border-color: var(--brain); }
+  .inv { position: absolute; left: 96px; bottom: 44px; font: 400 17px var(--mono); letter-spacing: .14em; color: var(--muted); z-index: 3; }
+
+  /* type */
+  .kicker { display: inline-block; font: 500 18px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .title { font: 400 104px/1 var(--serif); letter-spacing: -.01em; margin-top: 18px; text-wrap: balance; }
+  .title em { font-style: italic; }
+  .sub { font: 400 30px/1.35 var(--sans); color: var(--muted); margin-top: 20px; max-width: 1500px; }
+  .sub strong { color: var(--ink); font-weight: 500; }
+  .tag { font: 400 18px var(--mono); color: var(--muted); letter-spacing: .04em; }
+  .tag::before { content: "[ "; } .tag::after { content: " ]"; }
+  .tag.foot { position: absolute; right: 96px; bottom: 44px; }
+  .c-body { color: var(--body); } .c-brain { color: var(--brain); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* 00 · house rules */
+  .rules { display: grid; grid-template-columns: 620px 1fr; gap: 96px; height: 100%; }
+  .rules .title { font-size: 150px; }
+  .rules .lede { font: 400 28px/1.4 var(--sans); color: var(--muted); margin-top: 32px; }
+  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 40px; }
+  .sw { border: 1px solid var(--rule); padding: 0 0 14px; }
+  .sw b { display: block; height: 80px; margin-bottom: 12px; }
+  .sw span { display: block; padding: 0 14px; font: 400 16px/1.5 var(--mono); color: var(--muted); }
+  .sw span:first-of-type { color: var(--ink); }
+  .types { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 20px; margin-top: 32px; align-items: end; }
+  .types div { border-top: 1px solid var(--rule); padding-top: 14px; }
+  .types p { font: 400 16px var(--mono); color: var(--muted); margin-top: 8px; }
+  .donts { margin-top: 36px; font: 400 19px/1.7 var(--mono); color: var(--muted); counter-reset: d; list-style: none; }
+  .donts li::before { counter-increment: d; content: "0" counter(d) "  ✕  "; color: var(--body); }
+
+  /* 01 · cover */
+  .cover .title { font-size: 300px; line-height: .86; margin-top: 40px; position: relative; z-index: 1; }
+  .cover .sub { margin-top: 52px; font-size: 34px; }
+  .cover .inv { display: none; }
+  .cover .names { margin-top: 18px; font: 400 20px var(--mono); letter-spacing: .04em; color: var(--muted); }
+  /* bottom row of the stairs chronophoto only (source y > 640, below its text label) */
+  .cover .robot { position: absolute; left: 0; right: 0; bottom: 0; height: 430px; z-index: 2; mix-blend-mode: screen;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%); mask-image: linear-gradient(to bottom, transparent, #000 30%);
+    background: url("../figures/07_chrono_stairs.png") center bottom / 100% auto no-repeat; }
+
+  /* 02 · diptych */
+  .dip { display: grid; grid-template-columns: 1fr 1px 1fr; gap: 64px; margin-top: 36px; }
+  .dip .bar { background: var(--rule); }
+  .dip h3 { font: 400 54px var(--serif); }
+  .dip svg { display: block; width: 380px; height: 380px; margin: 4px auto 0; overflow: visible; }
+  .dip svg text { font-family: var(--mono); font-size: 22px; letter-spacing: .06em; }
+  .dip .cap { font: 400 24px var(--sans); color: var(--muted); text-align: center; }
+  .question { position: absolute; left: 96px; right: 96px; bottom: 96px; text-align: center; font: italic 400 40px var(--serif); }
+
+  /* data slide: chart left, text column right */
+  .data { position: absolute; left: 96px; right: 96px; top: 330px; bottom: 110px; display: grid; grid-template-columns: 1fr 470px; gap: 72px; }
+  .chart { width: 100%; height: 100%; overflow: visible; }
+  .chart text { font-family: var(--mono); font-size: 19px; fill: var(--muted); }
+  .chart .lab { font-family: var(--sans); font-size: 22px; fill: var(--ink); }
+  .chart .val { font-size: 22px; fill: var(--ink); }
+  .side .hero { font: 400 190px/.85 var(--serif); letter-spacing: -.02em; }
+  .side .hero-cap { font: 400 26px/1.35 var(--sans); color: var(--muted); margin-top: 18px; }
+  .side .hero-cap strong { color: var(--ink); font-weight: 500; }
+  .verdicts { margin-top: 34px; border-top: 1px solid var(--rule); }
+  .verdicts p { font: 400 21px/1.35 var(--sans); color: var(--muted); padding: 12px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 54px 1fr; }
+  .verdicts b { font: 500 19px var(--mono); color: var(--ink); }
+
+  /* 08 · three walls: stacked neon bands */
+  .walls { position: absolute; left: 96px; right: 96px; top: 320px; bottom: 120px; align-content: center; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .wall { position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--rule); padding-top: 18px; }
+  .wall h3 { font: 400 46px/1 var(--serif); }
+  .wall p { font: 400 21px/1.35 var(--sans); color: var(--muted); margin-top: 8px; }
+  .wall img { display: block; width: 100%; margin-top: 28px; border: 1px solid var(--rule); }
+  .wall h3 { font-size: 54px; } .wall p { font-size: 24px; }
+
+  /* 03 · full figure */
+  .fig { position: absolute; left: 96px; right: 96px; top: 318px; bottom: 96px; background: var(--bg); }
+  .fig img { width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+
+  /* 11 · clip */
+  .clip { position: absolute; left: 0; right: 0; top: 380px; }
+  .clip video { display: block; width: 100%; height: auto; }
+  .seeds { position: absolute; left: 96px; right: 96px; bottom: 120px; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--rule); }
+  .seeds div { padding: 18px 24px 0 0; }
+  .seeds span { display: block; font: 400 17px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .seeds b { display: block; font: 400 46px/1.1 var(--serif); margin-top: 6px; }
+
+  /* 13 · big number + specimen */
+  .big { display: grid; grid-template-columns: 1fr 560px; align-items: end; gap: 64px; position: absolute; left: 96px; right: 96px; bottom: 110px; }
+  .big .hero { font: 400 440px/.8 var(--serif); letter-spacing: -.03em; color: var(--body); }
+  .big .side p { font: 400 28px/1.35 var(--sans); color: var(--muted); }
+  .big .side p strong { color: var(--ink); font-weight: 500; }
+  .specimen-plate { width: 300px; height: 200px; margin-bottom: 30px; overflow: visible; }
+
+  /* 14 · specimen gallery */
+  .gallery { position: absolute; left: 96px; right: 96px; top: 300px; bottom: 150px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 56px; align-items: start; }
+  .spec { margin: 0; }
+  .spec-env { display: block; font: italic 400 46px/1 var(--serif); color: var(--ink); padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+  .spec svg { display: block; width: 100%; max-width: 176px; margin: 22px 0 14px; overflow: visible; stroke-width: 2.5; }
+  .spec .grid rect { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 3 5; }
+  .spec figcaption { font: 400 24px/1.35 var(--sans); color: var(--muted); }
+  .spec figcaption b { color: var(--ink); font-weight: 500; }
+  .spec figcaption span { display: block; font: 400 16px var(--mono); letter-spacing: .1em; color: var(--dim); margin-top: 6px; }
+  .spec video { display: block; width: 100%; aspect-ratio: 480 / 288; object-fit: contain; object-position: center bottom; background: var(--bg); border: 1px solid var(--rule); margin-top: 22px; }
+  .spec .clip-cap { display: block; font: 400 16px var(--mono); letter-spacing: .06em; color: var(--muted); margin-top: 10px; }
+  .legend { position: absolute; left: 96px; bottom: 112px; display: flex; gap: 34px; font: 400 16px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .legend i { display: inline-block; width: 16px; height: 16px; border: 2px solid; margin-right: 10px; vertical-align: -2px; }
+
+  /* 15 · register */
+  table.reg { width: 100%; border-collapse: collapse; margin-top: 40px; }
+  .reg th { font: 500 16px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 0 20px 12px 0; border-bottom: 1px solid var(--ink); }
+  .reg td { font: 400 24px/1.25 var(--sans); padding: 19px 20px 19px 0; border-bottom: 1px solid var(--rule); vertical-align: baseline; color: var(--muted); }
+  .reg td.loop { font: 500 16px var(--mono); letter-spacing: .14em; width: 110px; }
+  .reg td.chg { font: italic 400 30px/1.1 var(--serif); color: var(--ink); width: 470px; }
+  .reg td.res strong { color: var(--ink); font-weight: 500; }
+  .reg td.ver { font: 500 17px var(--mono); letter-spacing: .14em; text-transform: uppercase; width: 150px; }
+  .reg tr.kept td.ver { color: var(--brain); }
+  .reg tr.kept.b td.ver { color: var(--body); }
+
+  #hint { position: fixed; right: 16px; bottom: 12px; font: 400 12px var(--mono); color: var(--muted); }
+  .print #hint { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- 00 · HOUSE RULES (removed from the final deck) -->
+  <section class="slide" data-loop="both" data-no="00">
+    <div class="rules">
+      <div>
+        <div class="kicker">Template · read me first</div>
+        <h1 class="title">House <em>rules</em></h1>
+        <p class="lede">A natural history museum after closing time. The robots are the specimens, and they are the only things that glow. Every slide carries one proof: a figure, a clip or a sourced number.</p>
+        <ol class="donts">
+          <li>No glow on text, no purple or blue gradients</li>
+          <li>No rows of identical cards with icons in circles</li>
+          <li>No stock images, no AI-made robots: only our sims</li>
+          <li>Max 3 text levels, details go to the notes</li>
+          <li>No number without its recipe, seeds and unit</li>
+        </ol>
+      </div>
+      <div>
+        <div class="swatches">
+          <div class="sw"><b style="background:#04050A;border-bottom:1px solid var(--rule)"></b><span>#04050A</span><span>background</span></div>
+          <div class="sw"><b style="background:#E6E8EB"></b><span>#E6E8EB</span><span>text · 16.6:1</span></div>
+          <div class="sw"><b style="background:#8B93A7"></b><span>#8B93A7</span><span>secondary · 6.6:1</span></div>
+          <div class="sw"><b style="background:#4A5168"></b><span>#4A5168</span><span>rejected, axes</span></div>
+          <div class="sw"><b style="background:#FF6A00"></b><span>#FF6A00</span><span>BODY · evolution</span></div>
+          <div class="sw"><b style="background:#00E5FF"></b><span>#00E5FF</span><span>BRAIN · PPO</span></div>
+          <div class="sw"><b style="background:#0B0E1C"></b><span>#0B0E1C</span><span>display case</span></div>
+        </div>
+        <div class="types">
+          <div><span style="font:400 92px/1 var(--serif)">Aa <em>Gradus</em></span><p>Instrument Serif · titles, big numbers</p></div>
+          <div><span style="font:500 52px/1 var(--sans)">Aa 123</span><p>Instrument Sans · text</p></div>
+          <div><span style="font:400 46px/1 var(--mono)">2.32</span><p>JetBrains Mono · labels, recipes</p></div>
+        </div>
+        <p class="sub" style="font-size:24px;margin-top:36px">Signature: the ring of the loop a slide moves forward lights up (top right); inventory number bottom left; recipe tag bottom right. Layouts: data slide (chart left, text column right), full figure, clip, big number, register.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 · COVER -->
+  <section class="slide cover" data-loop="both" data-no="01">
+    <div class="kicker">Deep Reinforcement Learning · Albert School · Dec 2026</div>
+    <h1 class="title">Growing<br><em>robots</em></h1>
+    <p class="sub">Co-evolving the body and the brain of soft robots</p>
+    <div class="names">Enzo Natali · Guillaume Rabeau</div>
+    <div class="robot"></div>
+    <aside class="notes">Enzo. (script à écrire à l'étape notes)</aside>
+  </section>
+
+  <!-- 02 · HOOK -->
+  <section class="slide" data-loop="both" data-no="02">
+    <div class="kicker">Hall 1 · The idea</div>
+    <h2 class="title">Evolution is a <em>learning algorithm</em>, so we built both loops</h2>
+    <div class="dip">
+      <div>
+        <h3 class="c-body">Evolution</h3>
+        <svg viewBox="0 0 440 440" aria-label="Evolution loop: vary, select, inherit">
+          <defs><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#FF6A00"/></marker></defs>
+          <g fill="none" stroke="#FF6A00" stroke-width="3" marker-end="url(#ab)">
+            <path d="M246,72.3 A150,150 0 0 1 360.95,271.3"/><path d="M334.9,316.4 A150,150 0 0 1 105.1,316.4"/><path d="M79.05,271.3 A150,150 0 0 1 193.95,72.3"/>
+          </g>
+          <g fill="#FF6A00"><circle cx="220" cy="70" r="7"/><circle cx="349.9" cy="295" r="7"/><circle cx="90.1" cy="295" r="7"/></g>
+          <g fill="#E6E8EB"><text x="220" y="44" text-anchor="middle">VARY</text><text x="372" y="336">SELECT</text><text x="68" y="336" text-anchor="end">INHERIT</text></g>
+          <text x="220" y="228" text-anchor="middle" fill="#8B93A7">× generations</text>
+        </svg>
+        <p class="cap">genetic algorithm · shapes the <span class="c-body">body</span></p>
+      </div>
+      <div class="bar"></div>
+      <div>
+        <h3 class="c-brain">Reinforcement learning</h3>
+        <svg viewBox="0 0 440 440" aria-label="RL loop: act, reward, update">
+          <defs><marker id="ac" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#00E5FF"/></marker></defs>
+          <g fill="none" stroke="#00E5FF" stroke-width="3" marker-end="url(#ac)">
+            <path d="M246,72.3 A150,150 0 0 1 360.95,271.3"/><path d="M334.9,316.4 A150,150 0 0 1 105.1,316.4"/><path d="M79.05,271.3 A150,150 0 0 1 193.95,72.3"/>
+          </g>
+          <g fill="#00E5FF"><circle cx="220" cy="70" r="7"/><circle cx="349.9" cy="295" r="7"/><circle cx="90.1" cy="295" r="7"/></g>
+          <g fill="#E6E8EB"><text x="220" y="44" text-anchor="middle">ACT</text><text x="372" y="336">REWARD</text><text x="68" y="336" text-anchor="end">UPDATE</text></g>
+          <text x="220" y="228" text-anchor="middle" fill="#8B93A7">× episodes</text>
+        </svg>
+        <p class="cap">PPO · shapes the <span class="c-brain">brain</span></p>
+      </div>
+    </div>
+    <p class="question">Can they beat a hand-designed robot, with the same brain?</p>
+    <aside class="notes">Enzo.</aside>
+  </section>
+
+  <!-- 05 · DATA SLIDE · bars -->
+  <section class="slide" data-loop="brain" data-no="05">
+    <div class="kicker">Hall 2 · Tuning the brain</div>
+    <h2 class="title">Four experiments, <em>one keeper</em></h2>
+    <p class="sub">One change at a time against the baseline. Bar = training steps to reach 90 % success (lower is better), dots = seeds.</p>
+    <div class="data">
+      <svg class="chart" id="exp-chart" viewBox="0 0 1180 560" aria-label="Training steps to 90 % success for the baseline and the four experiments"></svg>
+      <div class="side">
+        <div class="hero c-brain num">−35 %</div>
+        <p class="hero-cap"><strong>Observation normalisation</strong>: 315k ± 32k steps instead of 482k ± 39k. Velocities were 30× larger than positions.</p>
+        <div class="verdicts">
+          <p><b>4a</b>Reward normalisation: slower, one seed at 746k</p>
+          <p><b>4c</b>Separate critic: inside seed noise</p>
+          <p><b>4d</b>σ₀ = 0.5: seed 31 never reaches 90 %</p>
+        </div>
+      </div>
+    </div>
+    <span class="tag foot">Walker-v0 · TD6 settings · 1M steps · seeds 31–33</span>
+    <aside class="notes">Enzo. Source : notebooks/02 et 03 (steps to 90 % par seed).</aside>
+  </section>
+
+  <!-- 08 · THREE WALLS -->
+  <section class="slide" data-loop="body" data-no="08">
+    <div class="kicker">Hall 4 · Hard terrains</div>
+    <h2 class="title">Three hard terrains, <em>three walls</em></h2>
+    <div class="walls">
+      <div class="wall"><div><h3>Stairs</h3><p>stuck on the first step</p></div><img src="assets/wall_upstepperv0_crop.png" alt="Hand-designed walker stuck at the first step of the stairs"></div>
+      <div class="wall"><div><h3>Obstacles</h3><p>flips over the second bump</p></div><img src="assets/wall_obstacletraverserv0_crop.png" alt="Hand-designed walker flipping over the second obstacle"></div>
+      <div class="wall"><div><h3>Cave</h3><p>blocked under the ceiling</p></div><img src="assets/wall_cavecrawlerv0_crop.png" alt="Hand-designed walker blocked under the cave ceiling"></div>
+    </div>
+    <span class="tag foot">hand-designed walker · ppo_best · 300k steps · seed 31 · no finish on any terrain</span>
+    <aside class="notes">Guillaume. Source : runs/terrain_test_*_s31. L'évolution directe sur l'escalier passe de 15 à 16 voxels en 10 générations (runs/evo_upstepper_ppo_best_s31).</aside>
+  </section>
+
+  <!-- 10 · FULL FIGURE -->
+  <section class="slide" data-loop="brain" data-no="10">
+    <div class="kicker">Hall 5 · The stairs</div>
+    <h2 class="title">Give the brain <em>curiosity</em></h2>
+    <p class="sub">Curiosity bonus (RND) and a longer horizon (γ 0.995), then the same evolution again: the best body of generations 0, 2 and 4, racing on the stairs.</p>
+    <div class="clip"><video src="../figures/07_evolution_race_stairs.mp4" muted loop autoplay playsinline preload="auto" aria-label="Best bodies of generations 0, 2 and 4 racing on the stairs"></video></div>
+    <div class="seeds">
+      <div><span>Old brain · best body</span><b class="num">16 voxels</b></div>
+      <div><span>Curious brain · best body</span><b class="num c-brain">45 voxels</b></div>
+      <div><span>Re-test · 3 seeds</span><b class="num">26 vs 58 walker</b></div>
+    </div>
+    <span class="tag foot">UpStepper-v0 · ppo_best_rnd · 1M steps per body · same PPO budget (31M vs 32M) · seed 31</span>
+    <aside class="notes">Enzo. Source : runs/evo_upstepper_rnd_s31 et runs/evo_upstepper_ppo_best_s31.</aside>
+  </section>
+
+  <!-- 11 · CLIP -->
+  <section class="slide" data-loop="body" data-no="11">
+    <div class="kicker">Hall 5 · The stairs</div>
+    <h2 class="title">Same body, three seeds, <em>three different robots</em></h2>
+    <p class="sub">The best body of the evolution (45 voxels) retrained with 3 new seeds. Fitness is noisy, so every champion is re-tested on 3 seeds.</p>
+    <div class="clip"><video src="../figures/07_noise_same_body_stairs.mp4" poster="assets/poster_noise.jpg" muted loop playsinline preload="auto"></video></div>
+    <div class="seeds">
+      <div><span>Seed 31</span><b>flips over</b></div>
+      <div><span>Seed 32</span><b class="num">34 voxels</b></div>
+      <div><span>Seed 33</span><b class="num">43 voxels</b></div>
+    </div>
+    <span class="tag foot">UpStepper-v0 · ppo_best_rnd · 1M steps · gen04_ind06</span>
+    <aside class="notes">Enzo. Source : runs/evo_upstepper_rnd_s31/reval/reval_runs.csv.</aside>
+  </section>
+
+  <!-- 13 · BIG NUMBER -->
+  <section class="slide" data-loop="body" data-no="13">
+    <div class="kicker">Hall 6 · The cave</div>
+    <h2 class="title">In the cave, <em>smaller wins</em></h2>
+    <p class="sub">Guillaume's method: 2,500–3,600 creatures grown with a rhythmic controller (CPG) and MAP-Elites, then trained with PPO.</p>
+    <div class="big">
+      <div class="hero num">−92 %</div>
+      <div class="side">
+        <svg class="specimen-plate" viewBox="0 0 300 200" aria-label="Cave champion: 3 horizontal muscles on top of 1 rigid voxel">
+          <g stroke="#FF6A00" stroke-width="3" fill="rgba(255,106,0,.18)"><rect x="0" y="20" width="90" height="90"/><rect x="90" y="20" width="90" height="90"/><rect x="180" y="20" width="90" height="90"/></g>
+          <rect x="180" y="110" width="90" height="90" fill="rgba(230,232,235,.12)" stroke="#E6E8EB" stroke-width="3"/>
+        </svg>
+        <p><strong>energy per distance</strong> of the 4-voxel champion vs the 22-voxel hand-designed walker (CoT 317 vs 3 996).</p>
+        <p style="margin-top:18px">And it goes <strong>2.7× further</strong>: 41 ± 1 vs 15 ± 1 voxels.</p>
+      </div>
+    </div>
+    <span class="tag foot">CaveCrawler-v0 · ppo_rnd_paper · 500k steps · seeds 31–33</span>
+    <aside class="notes">Guillaume. Source : results/step6_bio_stage2_summary.csv.</aside>
+  </section>
+
+  <!-- 14 · SPECIMEN GALLERY -->
+  <section class="slide" data-loop="body" data-no="14">
+    <div class="kicker">Hall 7 · The specimens</div>
+    <h2 class="title">Same algorithm, four terrains, <em>four bodies</em></h2>
+    <div class="gallery">
+      <figure class="spec">
+        <span class="spec-env">Flat</span>
+        <svg viewBox="-2 -2 224 224" aria-label="Flat champion: 16 voxels, 11 muscles"><g class="grid"><rect x="0" y="0" width="44" height="44"/><rect x="44" y="0" width="44" height="44"/><rect x="88" y="0" width="44" height="44"/><rect x="132" y="0" width="44" height="44"/><rect x="176" y="0" width="44" height="44"/><rect x="0" y="44" width="44" height="44"/><rect x="44" y="44" width="44" height="44"/><rect x="88" y="44" width="44" height="44"/><rect x="132" y="44" width="44" height="44"/><rect x="176" y="44" width="44" height="44"/><rect x="0" y="88" width="44" height="44"/><rect x="44" y="88" width="44" height="44"/><rect x="88" y="88" width="44" height="44"/><rect x="132" y="88" width="44" height="44"/><rect x="176" y="88" width="44" height="44"/><rect x="0" y="132" width="44" height="44"/><rect x="44" y="132" width="44" height="44"/><rect x="88" y="132" width="44" height="44"/><rect x="132" y="132" width="44" height="44"/><rect x="176" y="132" width="44" height="44"/><rect x="0" y="176" width="44" height="44"/><rect x="44" y="176" width="44" height="44"/><rect x="88" y="176" width="44" height="44"/><rect x="132" y="176" width="44" height="44"/><rect x="176" y="176" width="44" height="44"/></g><rect x="0" y="0" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="44" y="0" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="88" y="0" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="132" y="0" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="176" y="0" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="44" y="44" width="44" height="44" fill="rgba(92,107,153,.18)" stroke="#5C6B99"/><rect x="132" y="44" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="176" y="44" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="0" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="44" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="88" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="132" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="176" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="132" y="132" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="176" y="132" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="176" y="176" width="44" height="44" fill="rgba(92,107,153,.18)" stroke="#5C6B99"/></svg>
+        <figcaption><b class="num">16</b> voxels · <b class="num">11</b> muscles<span>Walker-v0</span></figcaption>
+        <video src="assets/champs/flat.mp4" muted loop autoplay playsinline preload="auto" aria-label="in motion · flat ground"></video><span class="clip-cap">in motion · flat ground</span>
+      </figure>
+      <figure class="spec">
+        <span class="spec-env">Stairs</span>
+        <svg viewBox="-2 -2 224 224" aria-label="Stairs champion: 14 voxels, 9 muscles"><g class="grid"><rect x="0" y="0" width="44" height="44"/><rect x="44" y="0" width="44" height="44"/><rect x="88" y="0" width="44" height="44"/><rect x="132" y="0" width="44" height="44"/><rect x="176" y="0" width="44" height="44"/><rect x="0" y="44" width="44" height="44"/><rect x="44" y="44" width="44" height="44"/><rect x="88" y="44" width="44" height="44"/><rect x="132" y="44" width="44" height="44"/><rect x="176" y="44" width="44" height="44"/><rect x="0" y="88" width="44" height="44"/><rect x="44" y="88" width="44" height="44"/><rect x="88" y="88" width="44" height="44"/><rect x="132" y="88" width="44" height="44"/><rect x="176" y="88" width="44" height="44"/><rect x="0" y="132" width="44" height="44"/><rect x="44" y="132" width="44" height="44"/><rect x="88" y="132" width="44" height="44"/><rect x="132" y="132" width="44" height="44"/><rect x="176" y="132" width="44" height="44"/><rect x="0" y="176" width="44" height="44"/><rect x="44" y="176" width="44" height="44"/><rect x="88" y="176" width="44" height="44"/><rect x="132" y="176" width="44" height="44"/><rect x="176" y="176" width="44" height="44"/></g><rect x="88" y="0" width="44" height="44" fill="rgba(92,107,153,.18)" stroke="#5C6B99"/><rect x="132" y="0" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="88" y="44" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="132" y="44" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="44" y="88" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="88" y="88" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="132" y="88" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="176" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="44" y="132" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="88" y="132" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="132" y="132" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="44" y="176" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="88" y="176" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="132" y="176" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/></svg>
+        <figcaption><b class="num">14</b> voxels · <b class="num">9</b> muscles<span>UpStepper-v0</span></figcaption>
+        <video src="assets/champs/stairs.mp4" muted loop autoplay playsinline preload="auto" aria-label="best here: the flat-ground body"></video><span class="clip-cap">best here: the flat-ground body</span>
+      </figure>
+      <figure class="spec">
+        <span class="spec-env">Obstacles</span>
+        <svg viewBox="-2 -2 224 224" aria-label="Obstacles champion: 17 voxels, 12 muscles"><g class="grid"><rect x="0" y="0" width="44" height="44"/><rect x="44" y="0" width="44" height="44"/><rect x="88" y="0" width="44" height="44"/><rect x="132" y="0" width="44" height="44"/><rect x="176" y="0" width="44" height="44"/><rect x="0" y="44" width="44" height="44"/><rect x="44" y="44" width="44" height="44"/><rect x="88" y="44" width="44" height="44"/><rect x="132" y="44" width="44" height="44"/><rect x="176" y="44" width="44" height="44"/><rect x="0" y="88" width="44" height="44"/><rect x="44" y="88" width="44" height="44"/><rect x="88" y="88" width="44" height="44"/><rect x="132" y="88" width="44" height="44"/><rect x="176" y="88" width="44" height="44"/><rect x="0" y="132" width="44" height="44"/><rect x="44" y="132" width="44" height="44"/><rect x="88" y="132" width="44" height="44"/><rect x="132" y="132" width="44" height="44"/><rect x="176" y="132" width="44" height="44"/><rect x="0" y="176" width="44" height="44"/><rect x="44" y="176" width="44" height="44"/><rect x="88" y="176" width="44" height="44"/><rect x="132" y="176" width="44" height="44"/><rect x="176" y="176" width="44" height="44"/></g><rect x="132" y="0" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="0" y="44" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="44" y="44" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="88" y="44" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="132" y="44" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="176" y="44" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="0" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="44" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="88" y="88" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="132" y="88" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="176" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="44" y="132" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="88" y="132" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="132" y="132" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="0" y="176" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/><rect x="44" y="176" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/><rect x="88" y="176" width="44" height="44" fill="rgba(0,229,255,.22)" stroke="#00E5FF"/></svg>
+        <figcaption><b class="num">17</b> voxels · <b class="num">12</b> muscles<span>ObstacleTraverser-v0</span></figcaption>
+        <video src="assets/champs/obstacles.mp4" muted loop autoplay playsinline preload="auto" aria-label="best here: the cave body"></video><span class="clip-cap">best here: the cave body</span>
+      </figure>
+      <figure class="spec">
+        <span class="spec-env">Cave</span>
+        <svg viewBox="-2 -2 224 224" aria-label="Cave champion: 4 voxels, 3 muscles"><g class="grid"><rect x="0" y="0" width="44" height="44"/><rect x="44" y="0" width="44" height="44"/><rect x="88" y="0" width="44" height="44"/><rect x="132" y="0" width="44" height="44"/><rect x="176" y="0" width="44" height="44"/><rect x="0" y="44" width="44" height="44"/><rect x="44" y="44" width="44" height="44"/><rect x="88" y="44" width="44" height="44"/><rect x="132" y="44" width="44" height="44"/><rect x="176" y="44" width="44" height="44"/><rect x="0" y="88" width="44" height="44"/><rect x="44" y="88" width="44" height="44"/><rect x="88" y="88" width="44" height="44"/><rect x="132" y="88" width="44" height="44"/><rect x="176" y="88" width="44" height="44"/><rect x="0" y="132" width="44" height="44"/><rect x="44" y="132" width="44" height="44"/><rect x="88" y="132" width="44" height="44"/><rect x="132" y="132" width="44" height="44"/><rect x="176" y="132" width="44" height="44"/><rect x="0" y="176" width="44" height="44"/><rect x="44" y="176" width="44" height="44"/><rect x="88" y="176" width="44" height="44"/><rect x="132" y="176" width="44" height="44"/><rect x="176" y="176" width="44" height="44"/></g><rect x="44" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="88" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="132" y="88" width="44" height="44" fill="rgba(255,106,0,.22)" stroke="#FF6A00"/><rect x="132" y="132" width="44" height="44" fill="rgba(221,232,255,.12)" stroke="#DDE8FF"/></svg>
+        <figcaption><b class="num">4</b> voxels · <b class="num">3</b> muscles<span>CaveCrawler-v0</span></figcaption>
+        <video src="assets/champs/cave.mp4" muted loop autoplay playsinline preload="auto" aria-label="in motion · the cave"></video><span class="clip-cap">in motion · the cave</span>
+      </figure>
+
+    </div>
+    <div class="legend"><span><i style="border-color:#DDE8FF"></i>rigid</span><span><i style="border-color:#5C6B99"></i>soft</span><span><i style="border-color:#FF6A00"></i>horizontal muscle</span><span><i style="border-color:#00E5FF"></i>vertical muscle</span></div>
+    <span class="tag foot">CPG + MAP-Elites → PPO · one champion per terrain · same scale · clips: seed 33</span>
+    <aside class="notes">Guillaume. Source : results/champion_bio_*_body.json, results/step6_bio_specialisation_matrix.csv.</aside>
+  </section>
+
+  <!-- 15 · REGISTER -->
+  <section class="slide" data-loop="both" data-no="16">
+    <div class="kicker">Exit · everything we tried</div>
+    <h2 class="title">Body and brain must be <em>optimised together</em></h2>
+    <table class="reg">
+      <thead><tr><th>Loop</th><th>Change</th><th>Result vs before</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr class="kept"><td class="loop c-brain">BRAIN</td><td class="chg">Observation normalisation</td><td class="res"><strong>315k</strong> vs 482k steps to 90 %</td><td class="ver">kept</td></tr>
+        <tr><td class="loop c-brain">BRAIN</td><td class="chg">Reward norm · separate critic · σ₀ 0.5</td><td class="res">slower, no effect, less reliable</td><td class="ver">dropped</td></tr>
+        <tr class="kept b"><td class="loop c-body">BODY</td><td class="chg">Evolution on flat ground</td><td class="res"><strong>−37 %</strong> energy vs the hand-designed walker</td><td class="ver">kept</td></tr>
+        <tr><td class="loop c-body">BODY</td><td class="chg">Evolution on stairs, old brain</td><td class="res">15 → 16 voxels in 10 generations</td><td class="ver">dropped</td></tr>
+        <tr class="kept"><td class="loop c-brain">BRAIN</td><td class="chg">Curiosity (RND) + γ 0.995</td><td class="res">stairs evolution <strong>18 → 45</strong> voxels</td><td class="ver">kept</td></tr>
+        <tr class="kept"><td class="loop c-brain">BRAIN</td><td class="chg">σ cap bug fixed</td><td class="res">walker on stairs <strong>17 → 34</strong> voxels</td><td class="ver">kept</td></tr>
+        <tr class="kept b"><td class="loop c-body">BODY</td><td class="chg">CPG + MAP-Elites, then PPO</td><td class="res">cave: <strong>−92 %</strong> energy, 2.7× further</td><td class="ver">kept</td></tr>
+        <tr class="kept b"><td class="loop c-body">BODY</td><td class="chg">Flat-ground body on the stairs</td><td class="res"><strong>45</strong> vs 27 voxels for the walker</td><td class="ver">kept</td></tr>
+      </tbody>
+    </table>
+    <span class="tag foot">QUESTIONS ?</span>
+    <aside class="notes">Les deux. Chaque ligne renvoie à sa slide et à sa source (fond.md).</aside>
+  </section>
+
+</div>
+<div id="hint">← → to navigate · F fullscreen</div>
+<script>
+  const print = /[?&](print|sheet)/.test(location.search);
+  document.body.classList.add(print ? "print" : "deck");
+  const stage = document.getElementById("stage");
+  const slides = [...document.querySelectorAll(".slide")];
+
+  // signature on every slide: BODY / BRAIN rings + inventory number (deck numbering, out of 15)
+  slides.forEach(s => {
+    const loop = s.dataset.loop || "";
+    const on = k => loop === "both" || loop === k ? " on" : "";
+    s.insertAdjacentHTML("beforeend",
+      `<div class="rings"><div class="ring body${on("body")}"><i></i>BODY</div><div class="ring brain${on("brain")}"><i></i>BRAIN</div></div>` +
+      `<div class="inv">EVO · ${s.dataset.no}/16</div>`);
+  });
+
+  // slide 05 chart: steps to 90 % success per seed (notebooks/02 and 03); null = never reached 90 %
+  (function () {
+    const svg = document.getElementById("exp-chart");
+    const data = [
+      { k: "Baseline", s: "TD6", seeds: [452.8, 526.3, 468.0] },
+      { k: "4a", s: "reward norm", seeds: [396.9, 456.8, 745.7] },
+      { k: "4b", s: "obs norm", seeds: [323.5, 279.6, 342.1], kept: true },
+      { k: "4c", s: "sep. critic", seeds: [494.1, 474.5, 387.9] },
+      { k: "4d", s: "σ₀ 0.5", seeds: [null, 448.4, 424.1] },
+    ];
+    const x0 = 90, top = 20, h = 420, max = 800, y = v => top + h - (v / max) * h;
+    let out = "";
+    for (let v = 0; v <= max; v += 200)
+      out += `<line x1="${x0}" x2="1180" y1="${y(v)}" y2="${y(v)}" stroke="rgba(139,147,167,.18)"/><text x="${x0 - 14}" y="${y(v) + 6}" text-anchor="end">${v}k</text>`;
+    const base = data[0].seeds.reduce((a, b) => a + b) / 3;
+    out += `<line x1="${x0}" x2="1180" y1="${y(base)}" y2="${y(base)}" stroke="#8B93A7" stroke-dasharray="6 6"/>`;
+    data.forEach((d, i) => {
+      const ok = d.seeds.filter(v => v != null), m = ok.reduce((a, b) => a + b) / ok.length;
+      const cx = x0 + 110 + i * 210, w = 120, col = d.kept ? "#00E5FF" : i === 0 ? "#8B93A7" : "#4A5168";
+      out += `<rect x="${cx - w / 2}" y="${y(m)}" width="${w}" height="${top + h - y(m)}" fill="${d.kept ? "rgba(0,229,255,.22)" : "rgba(139,147,167,.12)"}" stroke="${col}" stroke-width="2"/>`;
+      d.seeds.forEach((v, j) => {
+        const px = cx - 30 + j * 30;
+        out += v == null ? `<text x="${px}" y="${top + h - 8}" text-anchor="middle" style="fill:#FF6A00;font-size:26px">×</text>`
+                         : `<circle cx="${px}" cy="${y(v)}" r="7" fill="${d.kept ? "#00E5FF" : "#E6E8EB"}"/>`;
+      });
+      out += `<text class="val" x="${cx + w / 2 + 10}" y="${y(m) + 7}">${Math.round(m)}k</text>`;
+      out += `<text class="lab" x="${cx}" y="${top + h + 40}" text-anchor="middle">${d.k}</text><text x="${cx}" y="${top + h + 68}" text-anchor="middle">${d.s}</text>`;
+    });
+    out += `<text x="${x0 + 110 + 4 * 210}" y="${top + h + 96}" text-anchor="middle" style="fill:#FF6A00">× seed 31: never</text>`;
+    svg.innerHTML = out;
+  })();
+
+  if (!print) {
+    const fit = () => {
+      const k = Math.min(innerWidth / 1920, innerHeight / 1080);
+      stage.style.transform = `scale(${k}) translate(-50%, -50%)`;
+    };
+    let cur = 0;
+    const show = n => {
+      cur = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, i) => {
+        s.classList.toggle("active", i === cur);
+        s.querySelectorAll("video").forEach(v => (i === cur ? v.play().catch(() => {}) : v.pause()));
+      });
+      history.replaceState(null, "", "#" + cur);
+    };
+    addEventListener("resize", fit);
+    addEventListener("keydown", e => {
+      if (["ArrowRight", "PageDown", " "].includes(e.key)) show(cur + 1);
+      if (["ArrowLeft", "PageUp"].includes(e.key)) show(cur - 1);
+      if (e.key === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    });
+    addEventListener("click", e => show(cur + (e.clientX > innerWidth / 2 ? 1 : -1)));
+    fit();
+    show(parseInt(location.hash.slice(1)) || 0);
+  }
+</script>
+</body>
+</html>

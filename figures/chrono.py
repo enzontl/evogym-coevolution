@@ -32,6 +32,7 @@ from evolve import _load_agent_from_dir  # noqa: E402
 from ppo import make_env, to_env_action  # noqa: E402
 
 V = 0.1  # voxel size (sim units)
+PPU = 300  # pixels per sim unit for --follow clips
 COLORS = {1: "#DDE8FF", 2: "#5C6B99", 3: "#FF6A00", 4: "#00E5FF"}  # rigid, soft, horiz. muscle, vert. muscle
 BG, TERRAIN, EDGE, TEXT, GOAL = "#04050A", "#0B0E1C", "#8A6CFF", "#9FB4FF", "#FFD166"
 MUSCLE_KEY = "muscles glow when the brain contracts them"
@@ -132,10 +133,11 @@ def neon_patch(ax, P, cs, col, alpha):
 
 
 def animate(rows, args, xmax, ymax):
-    """All runs at the same time step; each frame keeps a fading copy of the previous ones (long exposure)."""
+    """All runs at the same time step, crisp by default; --trail > 0 keeps a fading copy of past frames (long exposure)."""
     n = len(rows)
     ymax += 0.07 * (n - 1)  # room for the staggered name tags
-    fig, ax = plt.subplots(figsize=(12, 12 * ymax / xmax), dpi=100)
+    size = (xmax * PPU / 160, ymax * PPU / 160) if args.follow else (12, 12 * ymax / xmax)  # follow: same scale on every terrain
+    fig, ax = plt.subplots(figsize=size, dpi=160)  # otherwise 1920 px wide, the slide width
     fig.patch.set_facecolor(BG)
     fig.subplots_adjust(0, 0, 1, 1)
     draw_stage(ax, rows[0][3], xmax, ymax, args.goal)
@@ -146,9 +148,9 @@ def animate(rows, args, xmax, ymax):
         ghosts.append((name, voxels, poses, acts, patches, alpha, 0.04 + 0.07 * i))
     T = max(len(r[4]) for r in rows) - 1
     key = "" if args.flat_muscles else f"  ·  {MUSCLE_KEY}"
-    font, small = ImageFont.truetype(MONO, 13), ImageFont.truetype(MONO, 12)
+    font, small = ImageFont.truetype(MONO, 21), ImageFont.truetype(MONO, 19)
     frames, acc = [], None
-    for f in list(range(0, T + 1, args.every)) + [T] * 40:  # hold the finish ~1.5 s while the trails fade
+    for f in list(range(0, T + 1, args.every)) + [T] * 40:  # hold the finish ~1.5 s
         tags = []
         for name, voxels, poses, acts, patches, alpha, lift in ghosts:
             k = min(f, len(poses) - 1)
@@ -160,13 +162,23 @@ def animate(rows, args, xmax, ymax):
             tags.append((name, ax.transData.transform((poses[k][0].mean(), poses[k][1].max() + lift)), alpha))
         fig.canvas.draw()
         img = np.asarray(fig.canvas.buffer_rgba())[..., :3].astype(np.float32)
-        acc = img if acc is None else np.maximum(acc * 0.75, img)  # short trails keep the bodies readable
+        acc = img if acc is None or not args.trail else np.maximum(acc * args.trail, img)
         frame = bloom(Image.fromarray(acc.astype(np.uint8)))
+        dx = 0
+        dy = 0
+        if args.follow:  # camera that tracks the lead robot: a window of --follow x 0.6·follow sim units
+            lead = ghosts[-1][2][min(f, len(ghosts[-1][2]) - 1)]
+            cx, cy = ax.transData.transform((lead[0].mean(), lead[1].mean()))
+            win, hgt = min(int(args.follow * PPU), frame.width) // 2 * 2, min(int(0.6 * args.follow * PPU), frame.height) // 2 * 2
+            dx = int(np.clip(cx - win / 2, 0, frame.width - win))
+            dy = int(np.clip(frame.height - cy - 0.6 * hgt, 0, frame.height - hgt))  # robot sits in the lower part
+            frame = frame.crop((dx, dy, dx + win, dy + hgt))
         draw = ImageDraw.Draw(frame)  # text drawn after the trails so it never smears
         h = frame.height
-        draw.text((14, 10), f"{args.env}  ·  step {min(f, T)}/{T}{key}", fill=TEXT, font=font)
+        if not args.follow:
+            draw.text((22, 16), f"{args.env}  ·  step {min(f, T)}/{T}{key}", fill=TEXT, font=font)
         for name, (px, py), alpha in tags:
-            draw.text((px, h - py), name, fill=tuple(int(255 * (0.4 + 0.6 * alpha)) for _ in range(3)),
+            draw.text((px - dx, img.shape[0] - py - dy) if args.follow else (px, h - py), name, fill=tuple(int(255 * (0.4 + 0.6 * alpha)) for _ in range(3)),
                       font=small, anchor="mb")
         frames.append(frame)
     plt.close(fig)
@@ -190,8 +202,10 @@ def main():
     ap.add_argument("--goal", type=float, help="x of the finish line, drawn if given")
     ap.add_argument("--spacing", type=float, default=0.45, help="distance between snapshots (sim units)")
     ap.add_argument("--every", type=int, default=3, help="GIF only: sim steps per frame")
+    ap.add_argument("--trail", type=float, default=0.0, help="GIF only: fading persistence of past frames (0 = crisp, 0.75 = long exposure)")
     ap.add_argument("--equal-alpha", action="store_true", help="GIF only: same opacity for all runs (no ordering)")
     ap.add_argument("--flat-muscles", action="store_true", help="fixed muscle colors instead of the brain's commands")
+    ap.add_argument("--follow", type=float, help="GIF only: camera window width (sim units) that tracks the last run")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     names = args.names or [r.name for r in args.runs]
