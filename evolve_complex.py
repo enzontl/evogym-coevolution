@@ -2,8 +2,9 @@
 
 Stage 1 — Fast Morphological Complexification (~2-5 min for 2,000+ creatures):
     Starts from tiny primitive organisms (3-5 voxels) and grows complex 5x5 soft
-    robots through structural mutations (grow, prune, specialize, mirror) co-evolved
-    with a 2-harmonic spatial Central Pattern Generator (CPG, biological spinal rhythm).
+    robots through bio-developmental mutations (grow, bilateral_grow, limb_extrude,
+    specialize, prune, crossover) co-evolved with a 2-harmonic sensory-motor Central
+    Pattern Generator (CPG, biological spinal rhythm + proprioceptive/terrain reflex).
     Uses a MAP-Elites anatomical archive (size x height niches) plus k-NN behavioral
     novelty over (distance, max_height_gain) — the evolutionary dual of Curiosity / RND
     (Burda et al. 2018, Pathak et al. 2017) — so evolution escapes local optima such as
@@ -47,7 +48,7 @@ from evolve import (
     evaluate_policy,
     is_valid_body,
 )
-from ppo import load_body, make_env, train_agent
+from ppo import PPOAgent, load_body, make_env, train_agent
 
 # Tissue sampling weights when adding/mutating non-empty voxels (1 rigid, 2 soft, 3 H-act, 4 V-act)
 TISSUE_PROBS = np.array([0.22, 0.18, 0.30, 0.30], dtype=np.float64)
@@ -99,6 +100,21 @@ def _random_cpg(rng: np.random.Generator, shape: tuple[int, int]) -> dict:
     }
 
 
+def _sample_cohesive_tissue(
+    body: np.ndarray, r: int, c: int, rng: np.random.Generator, cohesion: float = 0.45
+) -> int:
+    """Sample a tissue type with biological organogenesis bias toward neighboring tissues."""
+    h, w = body.shape
+    nbr_tissues = [
+        int(body[r + dr, c + dc])
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+        if 0 <= r + dr < h and 0 <= c + dc < w and body[r + dr, c + dc] > 0
+    ]
+    if nbr_tissues and rng.random() < cohesion:
+        return int(rng.choice(nbr_tissues))
+    return int(rng.choice([1, 2, 3, 4], p=TISSUE_PROBS))
+
+
 def sample_primitive_genome(
     rng: np.random.Generator,
     shape: tuple[int, int] = (5, 5),
@@ -114,16 +130,31 @@ def sample_primitive_genome(
         body = np.zeros(shape, dtype=int)
         # Start near lower-center with an actuator so growth radiates organically.
         r0 = int(rng.integers(max(0, h - 3), h))
-        c0 = int(rng.integers(max(0, w // 2 - 1), min(w, w // 2 + 2)))
+        c0 = (
+            w // 2
+            if rng.random() < 0.5
+            else int(rng.integers(max(0, w // 2 - 1), min(w, w // 2 + 2)))
+        )
         body[r0, c0] = int(rng.choice([3, 4]))
         target = int(rng.integers(min_voxels, max_voxels + 1))
+        symmetric_seed = rng.random() < 0.45
 
         while int((body > 0).sum()) < target:
             frontier = _adjacent_empty_cells(body)
             if not frontier:
                 break
             r, c = frontier[int(rng.integers(0, len(frontier)))]
-            body[r, c] = int(rng.choice([1, 2, 3, 4], p=TISSUE_PROBS))
+            tissue = _sample_cohesive_tissue(body, r, c, rng, cohesion=0.45)
+            body[r, c] = tissue
+            mc = w - 1 - c
+            if (
+                symmetric_seed
+                and mc != c
+                and body[r, mc] == 0
+                and int((body > 0).sum()) < target
+                and (r, mc) in set(_adjacent_empty_cells(body))
+            ):
+                body[r, mc] = tissue
 
         if not is_valid_body(body, min_voxels=min_voxels, min_actuators=1):
             continue
@@ -247,7 +278,7 @@ def mutate_complex_genome(
     rng: np.random.Generator,
     progress: float = 0.0,
 ) -> tuple[dict, str, int]:
-    """Apply a bio-inspired complexification mutation (grow / specialize / prune / mirror / gait).
+    """Apply a bio-developmental mutation (grow / bilateral_grow / limb_extrude / specialize / prune / gait).
 
     Returns (child_genome, operator_name, n_changed_voxels).
     """
@@ -255,14 +286,17 @@ def mutate_complex_genome(
     n_vox = int((parent_body > 0).sum())
     max_cells = parent_body.size
 
-    # Balance morphological complexification with dedicated sensory-motor gait refinement.
-    grow_w = 0.30 * (1.0 - 0.40 * progress) if n_vox < max_cells else 0.0
-    spec_w = 0.16
-    prune_w = 0.08 if n_vox > 3 else 0.0
-    mirror_w = 0.08 if n_vox < max_cells else 0.0
-    gait_w = 0.44 + 0.22 * progress
-    ops = ["grow", "specialize", "prune", "mirror", "gait"]
-    probs = np.array([grow_w, spec_w, prune_w, mirror_w, gait_w], dtype=np.float64)
+    # Balance bio-developmental embryogenesis with dedicated sensory-motor gait refinement.
+    grow_w = 0.20 * (1.0 - 0.35 * progress) if n_vox < max_cells else 0.0
+    bilateral_w = 0.16 * (1.0 - 0.25 * progress) if n_vox < max_cells else 0.0
+    extrude_w = 0.10 * (1.0 - 0.35 * progress) if n_vox + 2 <= max_cells else 0.0
+    spec_w = 0.14
+    prune_w = 0.07 if n_vox > 3 else 0.0
+    gait_w = 0.42 + 0.24 * progress
+    ops = ["grow", "bilateral_grow", "limb_extrude", "specialize", "prune", "gait"]
+    probs = np.array(
+        [grow_w, bilateral_w, extrude_w, spec_w, prune_w, gait_w], dtype=np.float64
+    )
     probs /= probs.sum()
     op = str(rng.choice(ops, p=probs))
 
@@ -282,8 +316,78 @@ def mutate_complex_genome(
             if not frontier:
                 break
             r, c = frontier[int(rng.integers(0, len(frontier)))]
-            child_body[r, c] = int(rng.choice([1, 2, 3, 4], p=TISSUE_PROBS))
+            child_body[r, c] = _sample_cohesive_tissue(child_body, r, c, rng)
             _inherit_neighbor_cpg(child_cpg, child_body, r, c, rng)
+    elif op == "bilateral_grow":
+        # Paired symmetric growth across the vertical midline (legs, arches, paired muscles)
+        _h, w = child_body.shape
+        phase_shift = np.pi if rng.random() < 0.65 else 0.0
+        frontier = _adjacent_empty_cells(child_body)
+        frontier_set = set(frontier)
+        # First try reflecting an existing asymmetric voxel; else grow a fresh bilateral pair
+        filled = np.argwhere(child_body > 0)
+        mirrored = False
+        for idx in rng.permutation(len(filled)):
+            r, c = int(filled[int(idx)][0]), int(filled[int(idx)][1])
+            mc = w - 1 - c
+            if mc != c and (r, mc) in frontier_set:
+                child_body[r, mc] = int(child_body[r, c])
+                child_cpg["phase1"][r][mc] = float(
+                    (child_cpg["phase1"][r][c] + phase_shift) % (2.0 * np.pi)
+                )
+                child_cpg["amp1"][r][mc] = child_cpg["amp1"][r][c]
+                child_cpg["phase2"][r][mc] = float(
+                    (child_cpg["phase2"][r][c] + phase_shift) % (2.0 * np.pi)
+                )
+                child_cpg["amp2"][r][mc] = child_cpg["amp2"][r][c]
+                child_cpg["bias"][r][mc] = child_cpg["bias"][r][c]
+                child_cpg["w_sens"][r][mc] = list(child_cpg["w_sens"][r][c])
+                mirrored = True
+                break
+        if not mirrored and frontier:
+            r, c = frontier[int(rng.integers(0, len(frontier)))]
+            tissue = _sample_cohesive_tissue(child_body, r, c, rng)
+            child_body[r, c] = tissue
+            _inherit_neighbor_cpg(child_cpg, child_body, r, c, rng)
+            mc = w - 1 - c
+            if mc != c and (r, mc) in set(_adjacent_empty_cells(child_body)):
+                child_body[r, mc] = tissue
+                child_cpg["phase1"][r][mc] = float(
+                    (child_cpg["phase1"][r][c] + phase_shift) % (2.0 * np.pi)
+                )
+                child_cpg["amp1"][r][mc] = child_cpg["amp1"][r][c]
+                child_cpg["phase2"][r][mc] = float(
+                    (child_cpg["phase2"][r][c] + phase_shift) % (2.0 * np.pi)
+                )
+                child_cpg["amp2"][r][mc] = child_cpg["amp2"][r][c]
+                child_cpg["bias"][r][mc] = child_cpg["bias"][r][c]
+                child_cpg["w_sens"][r][mc] = list(child_cpg["w_sens"][r][c])
+    elif op == "limb_extrude":
+        # Extrude a coherent 2-voxel appendage (leg, climbing arm, or tail) outward
+        h, w = child_body.shape
+        filled = np.argwhere(child_body > 0)
+        dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+        extruded = False
+        for idx in rng.permutation(len(filled)):
+            r, c = int(filled[int(idx)][0]), int(filled[int(idx)][1])
+            for dr, dc in [dirs[i] for i in rng.permutation(4)]:
+                r1, c1 = r + dr, c + dc
+                r2, c2 = r + 2 * dr, c + 2 * dc
+                if (
+                    0 <= r2 < h
+                    and 0 <= c2 < w
+                    and child_body[r1, c1] == 0
+                    and child_body[r2, c2] == 0
+                ):
+                    limb_tissue = int(rng.choice([3, 4, 1], p=[0.42, 0.42, 0.16]))
+                    child_body[r1, c1] = limb_tissue
+                    _inherit_neighbor_cpg(child_cpg, child_body, r1, c1, rng)
+                    child_body[r2, c2] = limb_tissue
+                    _inherit_neighbor_cpg(child_cpg, child_body, r2, c2, rng)
+                    extruded = True
+                    break
+            if extruded:
+                break
     elif op == "specialize":
         filled = np.argwhere(child_body > 0)
         for _ in range(15):
@@ -293,10 +397,15 @@ def mutate_complex_genome(
                 len(filled), size=min(n_flip, len(filled)), replace=False
             )
             for idx in chosen:
-                r, c = filled[int(idx)]
+                r, c = int(filled[int(idx)][0]), int(filled[int(idx)][1])
                 cur = int(cand[r, c])
-                alts = [v for v in (1, 2, 3, 4) if v != cur]
-                cand[r, c] = int(rng.choice(alts))
+                # 45% biological tissue harmonization toward a neighbor, else free differentiation
+                harmonized = _sample_cohesive_tissue(cand, r, c, rng, cohesion=0.45)
+                if harmonized != cur:
+                    cand[r, c] = harmonized
+                else:
+                    alts = [v for v in (1, 2, 3, 4) if v != cur]
+                    cand[r, c] = int(rng.choice(alts))
             if is_valid_body(cand, min_voxels=3, min_actuators=1):
                 child_body = cand
                 break
@@ -309,28 +418,6 @@ def mutate_complex_genome(
             cand[r, c] = 0
             if is_valid_body(cand, min_voxels=3, min_actuators=1):
                 child_body = cand
-                break
-    elif op == "mirror":
-        # Reflect one filled voxel across the vertical midline if adjacent to body
-        _h, w = child_body.shape
-        frontier = set(_adjacent_empty_cells(child_body))
-        filled = np.argwhere(child_body > 0)
-        order = rng.permutation(len(filled))
-        for idx in order:
-            r, c = int(filled[int(idx)][0]), int(filled[int(idx)][1])
-            mc = w - 1 - c
-            if (r, mc) in frontier:
-                child_body[r, mc] = int(child_body[r, c])
-                child_cpg["phase1"][r][mc] = float(
-                    (child_cpg["phase1"][r][c] + np.pi) % (2.0 * np.pi)
-                )
-                child_cpg["amp1"][r][mc] = child_cpg["amp1"][r][c]
-                child_cpg["phase2"][r][mc] = float(
-                    (child_cpg["phase2"][r][c] + np.pi) % (2.0 * np.pi)
-                )
-                child_cpg["amp2"][r][mc] = child_cpg["amp2"][r][c]
-                child_cpg["bias"][r][mc] = child_cpg["bias"][r][c]
-                child_cpg["w_sens"][r][mc] = list(child_cpg["w_sens"][r][c])
                 break
 
     if not is_valid_body(child_body, min_voxels=3, min_actuators=1):
@@ -1203,6 +1290,43 @@ def run_stage2_ppo(
         (stage2_dir / "validated_champion_body.json").write_text(
             json.dumps(best_cand["body"], indent=2)
         )
+        # Render GIF of the validated Stage-2 PPO champion's best seed
+        best_seed_row = (
+            runs_df[runs_df["label"] == best_label]
+            .sort_values("fitness", ascending=False)
+            .iloc[0]
+        )
+        best_seed = int(best_seed_row["seed"])
+        best_model = stage2_dir / f"{best_label}_s{best_seed}" / "model.pt"
+        if best_model.exists():
+            best_body = np.array(best_cand["body"], dtype=int)
+            tmp_env = make_env(args.env, {"body": best_body})
+            try:
+                s_dim = tmp_env.observation_space.shape[0]
+                a_dim = tmp_env.action_space.shape[0]
+            finally:
+                tmp_env.close()
+            champ_agent = PPOAgent(
+                state_size=s_dim,
+                action_size=a_dim,
+                separate_critic=bool(ppo_kwargs.get("separate_critic", False)),
+            )
+            champ_agent.network.load_state_dict(
+                torch.load(
+                    best_model, map_location=champ_agent.device, weights_only=True
+                )
+            )
+            evaluate_policy(
+                agent=champ_agent,
+                body=best_body,
+                env_id=args.env,
+                episodes=1,
+                seed=args.eval_seed,
+                w_speed=args.w_speed,
+                w_energy=args.w_energy,
+                w_jerk=args.w_jerk,
+                gif_path=stage2_dir / "validated_champion.gif",
+            )
         print(
             f"Validated Stage-2 PPO Champion: {best_label} -> "
             f"{stage2_dir / 'validated_champion_body.json'}"

@@ -1,0 +1,6 @@
+label,group,n_seeds,reval_steps,det_return_mean,det_return_std,steps_mean,steps_std,avg_speed_mean,goal_rate,cot_mean,cot_std,norm_effort_mean,n_voxels,n_actuators,fitness_mean,fitness_std
+top1_gen05_ind04,evolved,3,500000,1.675,0.099,600.0,0.0,0.00279,0.0,1043.83,13.93,0.1165,16,7,1.663,0.098
+top2_gen07_ind02,evolved,3,500000,1.654,0.083,600.0,0.0,0.00276,0.0,954.99,153.17,0.1061,15,7,1.643,0.081
+top3_gen07_ind05,evolved,3,500000,1.534,0.146,600.0,0.0,0.00256,0.0,1388.43,167.6,0.1406,15,8,1.52,0.146
+gen0_best_gen00_ind07,gen0_random,3,500000,1.6,0.015,600.0,0.0,0.00267,0.0,1730.07,109.68,0.1845,17,9,1.581,0.016
+ref_walker,hand_designed,3,500000,2.744,0.69,600.0,0.0,0.00457,0.0,1594.15,663.82,0.2618,22,17,2.717,0.693

@@ -33,11 +33,23 @@ python -c "import evogym.envs; print('ok')"
 | 3 | Analysis | Identify what limits the baseline (slow, unstable, robot not moving…) |
 | 4 | PPO optimisation | One change at a time, 3 seeds each: reward normalisation ❌, observation normalisation ✅ (learns ≈ 35 % faster), separate actor and critic ➖, smaller initial σ ❌. Best config: [`configs/ppo_best.json`](configs/ppo_best.json), use it with `evolve.py --ppo-config configs/ppo_best.json` (details in `notebooks/03_ppo_optimisation.ipynb`) |
 | 5 | Body evolution | Genetic algorithm over 5×5 bodies starting from random blobs (8 robots × 10 generations, mutation-only, `configs/ppo_best.json` + 3-seed validation); evolved champion beats `walker` on pure speed (`396.3 ± 5.7` vs `434.0 ± 21.1` steps) and energy (`−36.7 %` CoT, 11 vs 17 muscles) — details in [`notebooks/05_body_evolution.ipynb`](notebooks/05_body_evolution.ipynb) |
-| 6 | Terrains (extension) | Same evolution on other EvoGym terrains: stairs (`UpStepper-v0`), obstacles (`ObstacleTraverser-v0`), optionally `DownStepper-v0` or `CaveCrawler-v0`; specialisation matrix via [`specialisation.py`](specialisation.py) and [`notebooks/06_terrains_specialisation.ipynb`](notebooks/06_terrains_specialisation.ipynb) |
+| 6 | Terrains (extension) | 4-terrain bio-developmental evolution (`evolve_complex.py`) + direct GA-PPO (`evolve.py`) + 4×4 specialisation matrix (`specialisation.py`, 3 seeds, unified `configs/ppo_rnd_paper.json`): evolved morphologies beat `ref_walker` on **4/4 terrains** with **−37 % to −92 % lower CoT**, revealing a strong **curriculum / stepping-stone transfer** effect on stairs (`4.47` vs `2.74`) and obstacles (`3.09` vs `0.93`) — details in [`notebooks/06_terrains_specialisation.ipynb`](notebooks/06_terrains_specialisation.ipynb) |
 | 7 | Visuals | Custom renderer: chronophotographs of the champions, evolution frieze (best body per generation, from blob to final body), side-by-side race, GIFs, family tree |
 | 8 | Presentation | Comparison table, what worked and what did not |
 
 The hand-designed robot is only used to tune PPO on a fixed problem and as a human reference to beat; it is never part of the evolution.
+
+## Key Results (Steps 5–6 — 3 Seeds, Unified `configs/ppo_rnd_paper.json`)
+
+| Terrain | Best Evolved Morphology | Evolved Return | `ref_walker` Return | Return Gain | CoT Reduction |
+|---|---|---:|---:|---:|---:|
+| **`Walker-v0`** (Flat) | `champ_Walker` (16 vox, 11 act, 100 % goal in 422 steps) | **10.53** | 10.07 *(67 % goal)* | **+4.6 %** | **−37.5 %** |
+| **`ObstacleTraverser-v0`** | `champ_CaveCrawler` stepping-stone (4 vox, low CG, 0 flips) | **3.09** | 0.93 *(flips 2/3)* | **+231.2 %** | **−58.2 %** |
+| **`CaveCrawler-v0`** (Ceiling) | `champ_CaveCrawler` (4 vox, h=2; 8-vox `g49_i06` hits `4.82`) | **4.07** | 1.53 *(stuck)* | **+166.2 %** | **−92.1 %** |
+| **`UpStepper-v0`** (Stairs) | `champ_Walker` stepping-stone (16 vox, max `5.33`) | **4.47** | 2.74 | **+63.0 %** | **−61.2 %** |
+
+![4x4 Specialisation Matrix](figures/06_specialisation_matrix.png)
+![Evolution Methods & RND Bug Fix Comparison](figures/06_evolution_methods_comparison.png)
 
 ## Architecture
 
@@ -115,23 +127,25 @@ uv run --python .venv/bin/python evolve_complex.py \
 
 ### 2. Run the cross-terrain specialisation matrix
 
-Each terrain's validated champion (plus the hand-designed `walker`) is trained from scratch with `configs/ppo_best.json` on every terrain across 3 seeds. Passing `--reuse-reval` automatically reuses the already-trained diagonal and `walker` runs:
+Each terrain's validated champion (plus the hand-designed `walker`) is trained from scratch with `configs/ppo_rnd_paper.json` on every terrain across 3 seeds. Passing `--reuse-reval` automatically reuses the already-trained diagonal and `walker` runs:
 
 ```bash
 PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore::UserWarning caffeinate -i \
 uv run --python .venv/bin/python specialisation.py \
   --champions \
-    Walker-v0=results/champion_walker_body.json \
-    ObstacleTraverser-v0=results/champion_obstacle_body.json \
-    CaveCrawler-v0=results/champion_cavecrawler_body.json \
+    Walker-v0=results/champion_bio_walker_body.json \
+    ObstacleTraverser-v0=results/champion_bio_obstacle_body.json \
+    CaveCrawler-v0=results/champion_bio_cavecrawler_body.json \
+    UpStepper-v0=results/champion_bio_upstepper_body.json \
   --reuse-reval \
-    Walker-v0=runs/evo_walker_ppo_best_s31/reval \
-    ObstacleTraverser-v0=runs/evo_obstacle_ppo_best_s31/reval \
-    CaveCrawler-v0=runs/evo_cavecrawler_ppo_best_s31/reval \
-  --include-ref walker --ppo-config configs/ppo_best.json \
+    Walker-v0=runs/final_walker_s31/stage2_ppo \
+    ObstacleTraverser-v0=runs/final_obstacle_s31/stage2_ppo \
+    CaveCrawler-v0=runs/final_cavecrawler_s31/stage2_ppo \
+    UpStepper-v0=runs/final_upstepper_s31/stage2_ppo \
+  --include-ref walker --ppo-config configs/ppo_rnd_paper.json \
   --steps 500000 --seeds 31 32 33 --n-envs 8 \
-  --out runs/specialisation_matrix \
-  --save-results results/step6_specialisation_matrix.csv
+  --out runs/final_specialisation_4x4 \
+  --save-results results/step6_bio_specialisation_matrix.csv
 ```
 
 ## Project Map
