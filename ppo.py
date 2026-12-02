@@ -72,10 +72,9 @@ class ActorCriticNetwork(nn.Module):
         features = self.shared(x)
         mean = self.actor(features)
         state_value = self.critic(features if self.critic_shared is None else self.critic_shared(x))  # CHANGED (4c)
-        # ADDED: optional cap on log σ. Actions are clipped to [-1, 1], so a larger σ only adds noise and makes the
-        # trained behaviour drift away from the mean action used at test time (seen with entropy + curiosity).
-        log_std = self.log_std if self.log_std_max is None else self.log_std.clamp(max=self.log_std_max)
-        return mean, log_std.expand_as(mean), state_value  # CHANGED: (μ, log σ, V) instead of (probs, V)
+        # The optional cap on log σ (log_std_max) is applied to the parameter after each optimizer step
+        # (PPOAgent.cap_log_std), not here: a clamp in forward has zero gradient at the cap, which froze σ at 1.
+        return mean, self.log_std.expand_as(mean), state_value  # CHANGED: (μ, log σ, V) instead of (probs, V)
 
 
 class PPOAgent:
@@ -113,6 +112,14 @@ class PPOAgent:
         self.values = []
         self.dones = []
         self.log_probs = []
+
+    def cap_log_std(self):
+        """ADDED: keep log σ <= network.log_std_max by projecting the parameter (gradients still flow below the cap).
+        Actions are clipped to [-1, 1], so a larger σ only adds noise and makes the trained behaviour drift away
+        from the mean action used at test time (seen with entropy + curiosity)."""
+        if self.network.log_std_max is not None:
+            with torch.no_grad():
+                self.network.log_std.clamp_(max=self.network.log_std_max)
 
     def get_dist(self, states):
         """ADDED: Gaussian policy distribution and state values for a batch of states."""
@@ -221,6 +228,7 @@ class PPOAgent:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.network.parameters(), 0.5)
                 self.optimizer.step()
+                self.cap_log_std()
 
                 total_actor_loss += actor_loss.item()
                 total_critic_loss += critic_loss.item()
@@ -396,13 +404,14 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                 clip_epsilon=0.2, ppo_epochs=10, batch_size=64, seed=31,
                 norm_reward=False, norm_obs=False, separate_critic=False, log_std_init=0.0, n_envs=8, vectorization="async", verbose=True,
                 out_dir=None, save_every=25, env_kwargs=None, rnd_coef=0.0, rnd_nonepisodic=False,
-                anneal_explore=False, log_std_max=None):
+                anneal_explore=False, log_std_max=None, keep_steps=()):
     """Train a PPO agent on n_envs parallel copies of the env.
 
     CHANGED vs TD6: the loop counts env steps (total_steps) instead of episodes, because the
     parallel envs finish their episodes at different times. Each rollout = update_freq
     transitions in total (update_freq // n_envs steps of every env), then one PPO update.
-    If out_dir is given, logs and weights are saved there every `save_every` updates and at the end.
+    If out_dir is given, logs and weights are saved there every `save_every` updates and at the end,
+    plus a frozen copy model_<N>.pt once N steps are reached, for each N in keep_steps.
     """
     if total_steps < 1 or update_freq < n_envs:
         raise ValueError("total_steps must be positive and update_freq >= n_envs.")
@@ -423,6 +432,7 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                      ppo_epochs=ppo_epochs, batch_size=batch_size, separate_critic=separate_critic,
                      log_std_init=log_std_init)
     agent.network.log_std_max = log_std_max
+    agent.cap_log_std()  # a log_std_init above the cap starts at the cap
 
     rewards_history, actor_loss_history, critic_loss_history = [], [], []
     std_history = []  # ADDED: policy σ after each update (exploration should shrink)
@@ -439,6 +449,9 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
     state, _ = envs.reset(seed=seed)  # env i is seeded with seed + i
     steps, next_log = 0, 50
     update_log, t0 = [], time.perf_counter()  # ADDED: one row per PPO update (saved as log.csv)
+    pending = sorted(keep_steps) if out_dir else []  # ADDED: steps at which to keep a copy of the weights
+    if pending:
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
 
     while steps < total_steps:
         # ADDED: anneal_explore -> full exploration for the first half, then entropy and curiosity fall linearly to 0
@@ -495,8 +508,7 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
         rnd_loss = rnd.train(rollout_states) if rnd is not None else np.nan
         actor_loss_history.append(losses["actor_loss"])
         critic_loss_history.append(losses["critic_loss"])
-        log_std = agent.network.log_std if log_std_max is None else agent.network.log_std.clamp(max=log_std_max)
-        std_history.append(log_std.exp().mean().item())  # effective σ (after the optional cap)
+        std_history.append(agent.network.log_std.exp().mean().item())  # σ (already within the optional cap)
         update_log.append({"steps": steps, "episodes": len(rewards_history),
                            "avg100": float(np.mean(rewards_history[-100:])) if rewards_history else np.nan,
                            "actor_loss": losses["actor_loss"], "critic_loss": losses["critic_loss"],
@@ -504,6 +516,8 @@ def train_agent(total_steps=200_000, update_freq=2048, env_id="Pendulum-v1",
                            "time_s": round(time.perf_counter() - t0, 1)})
         if out_dir and len(update_log) % save_every == 0:
             save_run(out_dir, agent, update_log, rewards_history, length_history)  # checkpoint: a crash keeps the progress
+        while pending and steps >= pending[0]:  # ADDED: frozen copies to show learning progress
+            torch.save(agent.network.state_dict(), Path(out_dir) / f"model_{pending.pop(0)}.pt")
 
         if verbose and len(rewards_history) >= next_log:
             print(f"Steps {steps:>8,} | Ep {len(rewards_history)}: Avg100 = {np.mean(rewards_history[-100:]):.1f}, "
@@ -587,6 +601,8 @@ def parse_args():
                    help="paper version of RND: own value head, curiosity returns not cut at episode ends")
     p.add_argument("--anneal-explore", action="store_true",
                    help="entropy and curiosity fall linearly to 0 over the second half of training")
+    p.add_argument("--keep-steps", type=int, nargs="*", default=[],
+                   help="also save model_<N>.pt once N steps are reached (to show learning progress)")
     p.add_argument("--out", required=True, help="output folder, e.g. runs/pendulum_norm_s31")
     return p.parse_args()
 
@@ -608,5 +624,6 @@ if __name__ == "__main__":
         clip_epsilon=args.clip_epsilon, ppo_epochs=args.ppo_epochs, batch_size=args.batch_size,
         seed=args.seed, norm_reward=args.norm_reward, norm_obs=args.norm_obs, separate_critic=args.separate_critic, log_std_init=args.log_std_init, n_envs=args.n_envs,
         vectorization=args.vectorization, out_dir=out, env_kwargs=env_kwargs, rnd_coef=args.rnd_coef,
-        rnd_nonepisodic=args.rnd_nonepisodic, anneal_explore=args.anneal_explore, log_std_max=args.log_std_max)
+        rnd_nonepisodic=args.rnd_nonepisodic, anneal_explore=args.anneal_explore, log_std_max=args.log_std_max,
+        keep_steps=args.keep_steps)
     print(f"Final avg (last 100 episodes): {np.mean(rewards[-100:]):.2f} | saved to {out}/")
