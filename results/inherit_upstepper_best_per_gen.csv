@@ -1,0 +1,6 @@
+generation,best_robot_id,best_origin_id,best_body_hash,best_fitness,mean_fitness,min_fitness,best_det_return,mean_det_return,best_steps,best_goal_reached,best_cot,best_norm_effort,best_n_voxels,best_n_actuators,best_model_dir
+0,gen00_ind03,gen00_ind03,5x4:23022143040102001200,1.7614,0.8554,-1.5864,1.8138,0.9446,600.0,False,837.0879,0.10122,12,4,gen_00/ind_03
+1,gen01_ind00,gen00_ind03,5x4:23022143040102001200,1.7614,1.247,0.0079,1.8138,1.3323,600.0,False,837.0879,0.10122,12,4,gen_00/ind_03
+2,gen02_ind02,gen02_ind02,5x4:23102143440124001200,2.5641,1.5963,1.0654,2.6298,1.6525,600.0,False,729.3007,0.12786,14,6,gen_02/ind_02
+3,gen03_ind00,gen02_ind02,5x4:23102143440124001200,2.5641,1.6685,1.2559,2.6298,1.7324,600.0,False,729.3007,0.12786,14,6,gen_02/ind_02
+4,gen04_ind00,gen02_ind02,5x4:23102143440124001200,2.5641,1.6899,1.3047,2.6298,1.7703,600.0,False,729.3007,0.12786,14,6,gen_02/ind_02
